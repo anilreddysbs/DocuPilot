@@ -13,13 +13,22 @@ vi.mock("./services/api", async () => {
       getSession: vi.fn(),
       login: vi.fn(),
       logout: vi.fn(),
+      analyzeDocument: vi.fn(),
     },
   };
 });
 
+vi.mock("./components/PdfPreview", () => ({
+  PdfPreview: ({ title }: { title?: string }) => <div>PDF Preview Mock: {title}</div>,
+}));
+
+vi.mock("./components/DocxPreview", () => ({
+  DocxPreview: () => <div>DOCX Preview Mock</div>,
+}));
+
 const mockedClient = vi.mocked(apiClient);
 
-describe("DocuPilot Phase 1 shell", () => {
+describe("DocuPilot Phase 2 upload & preview flow", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockedClient.getHealth.mockResolvedValue({
@@ -43,7 +52,7 @@ describe("DocuPilot Phase 1 shell", () => {
     });
   });
 
-  it("renders login gate when unauthenticated and unlocks dashboard on valid login", async () => {
+  it("renders login gate, authenticates, and rejects unsupported file extension client-side", async () => {
     mockedClient.getSession.mockResolvedValue({
       authenticated: false,
       expires_at: null,
@@ -67,10 +76,15 @@ describe("DocuPilot Phase 1 shell", () => {
     fireEvent.click(screen.getByRole("button", { name: /unlock workspace/i }));
 
     await waitFor(() => {
-      expect(screen.getByText(/phase 1 foundation ready/i)).toBeInTheDocument();
+      expect(screen.getByText(/upload document/i)).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByRole("button", { name: /open workspace/i }));
-    expect(screen.getByText(/document preview canvas/i)).toBeInTheDocument();
+    const input = screen.getByLabelText(/upload pdf or docx file/i);
+    const badFile = new File(["hello"], "notes.txt", { type: "text/plain" });
+    fireEvent.change(input, { target: { files: [badFile] } });
+
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toHaveTextContent(/unsupported file format/i);
+    });
   });
 });

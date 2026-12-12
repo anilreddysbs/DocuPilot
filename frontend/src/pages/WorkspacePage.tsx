@@ -1,56 +1,109 @@
-import { CheckCircle2, Eye, FileSpreadsheet, ListChecks, Sparkles, Upload } from "lucide-react";
+import { Eye, FileText } from "lucide-react";
+import { DocumentAnalysisPanel } from "../components/DocumentAnalysisPanel";
+import { DocxPreview } from "../components/DocxPreview";
+import { FileDropzone } from "../components/FileDropzone";
+import { PdfPreview } from "../components/PdfPreview";
 import { Badge, Card } from "../components/ui";
+import type { PublicConfig } from "../types/api";
+import type { StoredDocumentRecord } from "../types/document";
 
-const WORKFLOW_STEPS = [
-  { label: "1. Upload", desc: "PDF or DOCX with validation", icon: Upload },
-  { label: "2. Analyze", desc: "Reader extracts structure & blocks", icon: FileSpreadsheet },
-  { label: "3. Plan", desc: "Gemini produces structured edit plan", icon: Sparkles },
-  { label: "4. Approve", desc: "Review & approve each operation", icon: ListChecks },
-  { label: "5. Preview & QA", desc: "Verify rendered output & revisions", icon: Eye },
-  { label: "6. Export", desc: "Download verified DOCX or PDF", icon: CheckCircle2 },
-];
+interface WorkspacePageProps {
+  config: PublicConfig | null;
+  activeDocument: StoredDocumentRecord | null;
+  uploading: boolean;
+  uploadProgress: number;
+  uploadError: string | null;
+  onUploadFile: (file: File) => Promise<void>;
+}
 
-export function WorkspacePage() {
-  return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+export function WorkspacePage({
+  config,
+  activeDocument,
+  uploading,
+  uploadProgress,
+  uploadError,
+  onUploadFile,
+}: WorkspacePageProps) {
+  if (!activeDocument) {
+    return (
+      <div className="space-y-6">
         <div>
           <h1 className="text-xl font-bold tracking-tight">Document Workspace</h1>
           <p className="text-sm text-slate-600 dark:text-slate-400">
-            Structured editing pipeline with immutable originals and approval gates.
+            Upload a PDF or DOCX to extract its structure and preview every page before editing.
           </p>
         </div>
-        <Badge tone="info">Workspace Shell</Badge>
+
+        <Card className="space-y-4">
+          <FileDropzone
+            maxUploadMb={config?.max_upload_mb ?? 15}
+            uploading={uploading}
+            progress={uploadProgress}
+            error={uploadError}
+            onFileSelected={onUploadFile}
+          />
+        </Card>
+      </div>
+    );
+  }
+
+  const activeRevision =
+    activeDocument.revisions.find((r) => r.revisionId === activeDocument.activeRevisionId) ??
+    activeDocument.revisions[activeDocument.revisions.length - 1];
+
+  const previewBlob = activeRevision?.blob ?? activeDocument.originalBlob;
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600 dark:bg-indigo-950 dark:text-indigo-400">
+            <FileText className="h-4 w-4" aria-hidden="true" />
+          </div>
+          <div className="min-w-0">
+            <h1 className="truncate text-lg font-bold tracking-tight">{activeDocument.name}</h1>
+            <p className="text-xs text-slate-500">
+              Active revision: #{activeRevision?.revisionNumber ?? 0} (Original preserved)
+            </p>
+          </div>
+        </div>
+        <div className="flex items-center gap-2">
+          <Badge tone="info">{activeDocument.format.toUpperCase()}</Badge>
+          <Badge tone="success">Saved in IndexedDB</Badge>
+        </div>
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-12">
-        <Card className="space-y-4 lg:col-span-5">
-          <h2 className="text-base font-semibold">Edit Pipeline</h2>
-          <ol className="space-y-3">
-            {WORKFLOW_STEPS.map(({ label, desc, icon: Icon }) => (
-              <li
-                key={label}
-                className="flex items-start gap-3 rounded-xl border border-slate-100 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/60"
-              >
-                <Icon className="mt-0.5 h-4 w-4 shrink-0 text-indigo-600" aria-hidden="true" />
-                <div>
-                  <p className="text-sm font-medium">{label}</p>
-                  <p className="text-xs text-slate-600 dark:text-slate-400">{desc}</p>
-                </div>
-              </li>
-            ))}
-          </ol>
-        </Card>
+      <div className="grid gap-5 lg:grid-cols-12">
+        <div className="space-y-4 lg:col-span-5">
+          <DocumentAnalysisPanel analysis={activeDocument.analysis} />
 
-        <Card className="flex min-h-[320px] flex-col items-center justify-center space-y-3 text-center lg:col-span-7">
-          <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-600 dark:bg-indigo-950/70 dark:text-indigo-400">
-            <Eye className="h-6 w-6" aria-hidden="true" />
+          <Card className="space-y-2">
+            <h3 className="text-sm font-semibold">AI Edit Planner (Phase 3)</h3>
+            <p className="text-xs text-slate-600 dark:text-slate-400">
+              Natural-language edit instructions and structured plan approval will appear here
+              next.
+            </p>
+          </Card>
+        </div>
+
+        <Card className="space-y-3 lg:col-span-7">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Eye className="h-4 w-4 text-indigo-600" aria-hidden="true" />
+              <h2 className="text-sm font-semibold">Document Preview</h2>
+            </div>
+            <Badge>
+              {activeRevision?.revisionNumber === 0
+                ? "Original"
+                : `Revision #${activeRevision?.revisionNumber ?? 0}`}
+            </Badge>
           </div>
-          <h2 className="text-base font-semibold">Document Preview Canvas</h2>
-          <p className="max-w-md text-sm text-slate-600 dark:text-slate-400">
-            PDF.js and DOCX previews will render here side-by-side on desktop and tabbed on
-            mobile once document upload is enabled in Phase 2.
-          </p>
+
+          {activeDocument.format === "pdf" ? (
+            <PdfPreview blob={previewBlob} title={activeDocument.name} />
+          ) : (
+            <DocxPreview blob={previewBlob} />
+          )}
         </Card>
       </div>
     </div>

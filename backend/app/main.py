@@ -9,7 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.api.routes import auth, config, health
+from app.api.routes import auth, config, documents, health
 from app.core.config import REPO_ROOT, Settings, get_settings
 from app.core.logging import configure_logging, get_logger
 from app.core.security import LoginRateLimiter
@@ -62,6 +62,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         application.include_router(health.router, prefix=prefix)
         application.include_router(config.router, prefix=prefix)
         application.include_router(auth.router, prefix=prefix)
+        application.include_router(documents.router, prefix=prefix)
 
     @application.exception_handler(Exception)
     async def unhandled_exception_handler(_request: Request, exc: Exception) -> JSONResponse:

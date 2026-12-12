@@ -24,6 +24,7 @@ Acceptance:
 - [x] React builds cleanly and connects to backend (`eslint`, `vitest`, `tsc -b && vite build`).
 - [x] Login works; invalid credentials are rejected.
 - [x] Mobile layout renders cleanly; no secrets are committed.
+- Committed & pushed to `main` (`5aa019469cfa70e5d346c1ea409ec540641a7e8a`).
 
 ## Phase 2 — Document upload, reading and preview
 
@@ -35,9 +36,9 @@ Scope:
 - IndexedDB browser persistence for uploaded documents.
 
 Acceptance:
-- DOCX and searchable PDF upload and preview work.
-- Scanned PDF is explicitly detected; invalid files are rejected.
-- Page count is accurate; browser refresh preserves uploaded documents.
+- [x] DOCX and searchable PDF upload and preview work (`11 passed` backend pytest + `docx-preview` & `pdfjs-dist` frontend).
+- [x] Scanned PDF is explicitly detected; invalid files are rejected.
+- [x] Page count is accurate; browser refresh preserves uploaded documents via IndexedDB.
 
 ## Phase 3 — Gemini integration and AI planning
 

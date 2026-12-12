@@ -6,7 +6,13 @@ import { DashboardPage } from "./pages/DashboardPage";
 import { LoginPage } from "./pages/LoginPage";
 import { WorkspacePage } from "./pages/WorkspacePage";
 import { ApiClientError, apiClient } from "./services/api";
+import {
+  deleteDocumentRecord,
+  listDocumentRecords,
+  saveDocumentRecord,
+} from "./services/storage";
 import type { HealthStatus, PublicConfig, SessionStatus } from "./types/api";
+import type { StoredDocumentRecord } from "./types/document";
 
 type ActiveTab = "dashboard" | "workspace";
 
@@ -22,6 +28,12 @@ export function AppContent() {
   const [config, setConfig] = useState<PublicConfig | null>(null);
   const [session, setSession] = useState<SessionStatus | null>(null);
 
+  const [documents, setDocuments] = useState<StoredDocumentRecord[]>([]);
+  const [activeDocumentId, setActiveDocumentId] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+
   useEffect(() => {
     document.documentElement.classList.toggle("dark", darkMode);
   }, [darkMode]);
@@ -30,14 +42,19 @@ export function AppContent() {
     setLoading(true);
     setGlobalError(null);
     try {
-      const [healthRes, configRes, sessionRes] = await Promise.all([
+      const [healthRes, configRes, sessionRes, storedDocs] = await Promise.all([
         apiClient.getHealth(),
         apiClient.getConfig(),
         apiClient.getSession(),
+        listDocumentRecords().catch(() => []),
       ]);
       setHealth(healthRes);
       setConfig(configRes);
       setSession(sessionRes);
+      setDocuments(storedDocs);
+      if (storedDocs.length > 0) {
+        setActiveDocumentId((prev) => prev ?? storedDocs[0].documentId);
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Failed to connect to backend.";
       setGlobalError(msg);
@@ -74,10 +91,65 @@ export function AppContent() {
     }
   };
 
+  const handleUploadFile = async (file: File) => {
+    setUploading(true);
+    setUploadProgress(0);
+    setUploadError(null);
+    try {
+      const analysis = await apiClient.analyzeDocument(file, setUploadProgress);
+      const now = new Date().toISOString();
+      const origRevisionId = `${analysis.document_id}-rev-0`;
+      const record: StoredDocumentRecord = {
+        documentId: analysis.document_id,
+        name: analysis.filename,
+        format: analysis.format,
+        createdAt: now,
+        updatedAt: now,
+        originalBlob: file,
+        analysis,
+        activeRevisionId: origRevisionId,
+        revisions: [
+          {
+            revisionId: origRevisionId,
+            revisionNumber: 0,
+            createdAt: now,
+            prompt: "Original uploaded document",
+            operationsSummary: ["Immutable original upload"],
+            blob: file,
+            analysis,
+            qaPassed: true,
+          },
+        ],
+      };
+      await saveDocumentRecord(record);
+      const updatedList = await listDocumentRecords();
+      setDocuments(updatedList);
+      setActiveDocumentId(record.documentId);
+      setActiveTab("workspace");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Document upload failed.";
+      setUploadError(msg);
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const handleDeleteDocument = async (documentId: string) => {
+    await deleteDocumentRecord(documentId);
+    const updatedList = await listDocumentRecords();
+    setDocuments(updatedList);
+    if (activeDocumentId === documentId) {
+      setActiveDocumentId(updatedList[0]?.documentId ?? null);
+    }
+  };
+
+  const activeDocument =
+    documents.find((doc) => doc.documentId === activeDocumentId) ?? documents[0] ?? null;
+
   if (loading) {
     return (
       <div className="flex min-h-screen items-center justify-center p-6">
-        <div className="text-center space-y-2">
+        <div className="space-y-2 text-center">
           <div className="mx-auto h-8 w-8 animate-spin rounded-full border-4 border-indigo-600 border-t-transparent" />
           <p className="text-sm text-slate-600 dark:text-slate-400">Connecting to DocuPilot…</p>
         </div>
@@ -170,10 +242,26 @@ export function AppContent() {
           <DashboardPage
             health={health}
             config={config}
-            onOpenWorkspace={() => setActiveTab("workspace")}
+            documents={documents}
+            uploading={uploading}
+            uploadProgress={uploadProgress}
+            uploadError={uploadError}
+            onUploadFile={handleUploadFile}
+            onOpenDocument={(id) => {
+              setActiveDocumentId(id);
+              setActiveTab("workspace");
+            }}
+            onDeleteDocument={handleDeleteDocument}
           />
         ) : (
-          <WorkspacePage />
+          <WorkspacePage
+            config={config}
+            activeDocument={activeDocument}
+            uploading={uploading}
+            uploadProgress={uploadProgress}
+            uploadError={uploadError}
+            onUploadFile={handleUploadFile}
+          />
         )}
       </main>
 

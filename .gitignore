@@ -22,6 +22,7 @@ node_modules/
 dist/
 build/
 .vite/
+*.tsbuildinfo
 
 # Local application data and uploaded/generated documents
 .data/
