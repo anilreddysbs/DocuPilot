@@ -63,6 +63,7 @@ Scope:
 
 Acceptance:
 - [x] Representative synthetic DOCX tests pass for multi-run text, tables, headers/footers, formatting retention, protected sections, and original byte-for-byte integrity (`17 passed` pytest).
+- Committed & pushed to `main` (`7b1c2b87013721e48eb278602bcc1baffdd8def6`).
 
 ## Phase 5 — PDF editing and format conversion
 
@@ -72,7 +73,7 @@ Scope:
 - LibreOffice headless DOCX-to-PDF conversion with timeout/temp cleanup/concurrency limit; verified PDF-to-DOCX (`pdf2docx`) with layout warnings.
 
 Acceptance:
-- Automated tests cover safe/overflowing PDF replacements, output integrity, DOCX-to-PDF conversion, and temporary file cleanup.
+- [x] Automated tests cover safe/overflowing PDF replacements, output integrity, LibreOffice DOCX-to-PDF, `pdf2docx` PDF-to-DOCX, and temporary file cleanup (`21 passed` pytest).
 
 ## Phase 6 — Document workspace, live preview and versioning
 

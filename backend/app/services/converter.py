@@ -1,0 +1,149 @@
+"""LibreOffice DOCX-to-PDF and verified PDF-to-DOCX format conversion services."""
+
+from __future__ import annotations
+
+import io
+import os
+import subprocess
+import threading
+from pathlib import Path
+
+from docx import Document
+from fastapi import HTTPException, status
+
+from app.core.config import Settings
+from app.services.upload_validator import temp_workspace
+
+_CONVERSION_SEMAPHORE_LOCK = threading.Lock()
+_CONVERSION_SEMAPHORES: dict[int, threading.BoundedSemaphore] = {}
+
+
+def _get_semaphore(limit: int) -> threading.BoundedSemaphore:
+    with _CONVERSION_SEMAPHORE_LOCK:
+        sem = _CONVERSION_SEMAPHORES.get(limit)
+        if sem is None:
+            sem = threading.BoundedSemaphore(limit)
+            _CONVERSION_SEMAPHORES[limit] = sem
+        return sem
+
+
+def convert_docx_to_pdf_bytes(docx_bytes: bytes, settings: Settings) -> tuple[bytes, list[str]]:
+    """Convert DOCX bytes to PDF bytes using local LibreOffice headless in a temp workspace."""
+    soffice = settings.detect_libreoffice_binary()
+    if not soffice:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="LibreOffice (soffice) is not installed or configured on this server.",
+        )
+
+    sem = _get_semaphore(settings.max_concurrent_conversions)
+    acquired = sem.acquire(timeout=settings.conversion_timeout_seconds)
+    if not acquired:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Document conversion queue is busy. Please retry in a moment.",
+        )
+
+    try:
+        with temp_workspace(settings.docupilot_temp_dir) as workdir:
+            input_path = workdir / "input.docx"
+            input_path.write_bytes(docx_bytes)
+
+            cmd = [
+                soffice,
+                "--headless",
+                "--norestore",
+                "--nofirststartwizard",
+                "--nodefault",
+                "--convert-to",
+                "pdf",
+                "--outdir",
+                str(workdir),
+                str(input_path),
+            ]
+            if os.name != "nt":
+                profile_dir = settings.docupilot_temp_dir / "_lo_profile"
+                profile_dir.mkdir(parents=True, exist_ok=True)
+                cmd.insert(4, f"-env:UserInstallation={profile_dir.resolve().as_uri()}")
+            try:
+                proc = subprocess.run(
+                    cmd,
+                    capture_output=True,
+                    text=True,
+                    timeout=settings.conversion_timeout_seconds,
+                    check=False,
+                )
+            except subprocess.TimeoutExpired as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+                    detail="LibreOffice DOCX-to-PDF conversion timed out.",
+                ) from exc
+
+            pdf_path = workdir / "input.pdf"
+            if proc.returncode != 0 or not pdf_path.is_file():
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail="LibreOffice conversion failed to produce a valid PDF.",
+                )
+
+            pdf_bytes = pdf_path.read_bytes()
+            if not pdf_bytes.startswith(b"%PDF-"):
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail="Converted output did not pass PDF signature validation.",
+                )
+
+            return pdf_bytes, [
+                "DOCX converted to PDF using LibreOffice headless; "
+                "inspect layout before submission."
+            ]
+    finally:
+        sem.release()
+
+
+def convert_pdf_to_docx_bytes(pdf_bytes: bytes, settings: Settings) -> tuple[bytes, list[str]]:
+    """Convert searchable PDF bytes to DOCX bytes using pdf2docx in an isolated workspace."""
+    try:
+        from pdf2docx import Converter
+    except ImportError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="PDF-to-DOCX conversion library (pdf2docx) is not installed.",
+        ) from exc
+
+    sem = _get_semaphore(settings.max_concurrent_conversions)
+    acquired = sem.acquire(timeout=settings.conversion_timeout_seconds)
+    if not acquired:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Document conversion queue is busy. Please retry in a moment.",
+        )
+
+    try:
+        with temp_workspace(settings.docupilot_temp_dir) as workdir:
+            pdf_path = Path(workdir) / "input.pdf"
+            docx_path = Path(workdir) / "output.docx"
+            pdf_path.write_bytes(pdf_bytes)
+
+            converter = Converter(str(pdf_path))
+            try:
+                converter.convert(str(docx_path))
+            finally:
+                converter.close()
+
+            if not docx_path.is_file():
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail="PDF-to-DOCX conversion did not produce an output file.",
+                )
+
+            out_bytes = docx_path.read_bytes()
+            # Verify generated DOCX opens cleanly
+            Document(io.BytesIO(out_bytes))
+
+            return out_bytes, [
+                "Approximate conversion: PDF-to-DOCX layout, equations, or columns may shift. "
+                "Preview and verify every page before submission."
+            ]
+    finally:
+        sem.release()

@@ -113,7 +113,9 @@ class Settings(BaseSettings):
         if os.name == "nt":
             candidates.extend(
                 [
+                    r"C:\Program Files\LibreOffice\program\soffice.com",
                     r"C:\Program Files\LibreOffice\program\soffice.exe",
+                    r"C:\Program Files (x86)\LibreOffice\program\soffice.com",
                     r"C:\Program Files (x86)\LibreOffice\program\soffice.exe",
                 ]
             )

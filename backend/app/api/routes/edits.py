@@ -19,6 +19,7 @@ from app.core.config import Settings, get_settings
 from app.core.security import SessionPayload, require_authenticated_session
 from app.schemas.execution import EditExecutionResponse, OperationOutcome
 from app.schemas.plan import EditPlan
+from app.services.pdf_editor import apply_pdf_operations
 from app.services.upload_validator import (
     detect_expected_format,
     read_bounded_upload,
@@ -106,6 +107,57 @@ def _execute_docx_sync(
     )
 
 
+def _execute_pdf_sync(
+    content: bytes,
+    filename: str,
+    plan: EditPlan,
+    approved_ids: set[str],
+    max_pages: int,
+) -> EditExecutionResponse:
+    approved_ops = [op for op in plan.operations if op.operation_id in approved_ids]
+    if not approved_ops:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No approved operations selected. Approval is required before editing.",
+        )
+
+    reader = DocumentReaderAgent()
+    original_analysis = reader.analyze_bytes(content, filename, "pdf", max_pages)
+
+    revised_bytes, outcomes = apply_pdf_operations(content, approved_ops)
+
+    qa_agent = DocumentQAAgent(reader=reader)
+    qa_report, rev_analysis, diff_items = qa_agent.verify(
+        original_bytes=content,
+        revised_bytes=revised_bytes,
+        filename=filename,
+        fmt="pdf",
+        max_pages=max_pages,
+        approved_operations=approved_ops,
+        outcomes=outcomes,
+        original_analysis=original_analysis,
+    )
+
+    if not qa_report.passed:
+        err_list = qa_report.errors or [
+            o.message for o in outcomes if o.status == "failed"
+        ]
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="PDF edit verification failed; revision rejected. " + "; ".join(err_list),
+        )
+
+    return EditExecutionResponse(
+        filename=filename,
+        mime_type="application/pdf",
+        file_base64=base64.b64encode(revised_bytes).decode("ascii"),
+        sha256=hashlib.sha256(revised_bytes).hexdigest(),
+        qa_report=qa_report,
+        analysis=rev_analysis,
+        diff_items=diff_items,
+    )
+
+
 @router.post("/apply", response_model=EditExecutionResponse)
 async def apply_approved_edits(
     file: UploadFile = File(...),
@@ -134,14 +186,9 @@ async def apply_approved_edits(
             detail=f"Invalid edit plan payload: {exc}",
         ) from exc
 
-    if fmt != "docx":
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="PDF editing is enabled in Phase 5.",
-        )
-
+    runner = _execute_docx_sync if fmt == "docx" else _execute_pdf_sync
     return await anyio.to_thread.run_sync(
-        _execute_docx_sync,
+        runner,
         content,
         safe_name,
         plan,
