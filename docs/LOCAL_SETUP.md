@@ -29,7 +29,7 @@ Set at minimum for local development:
 - `GEMINI_MODEL` — e.g. `gemini-4-hydrogen` (or another supported Gemini Flash model)
 - `LIBREOFFICE_PATH` — optional if `soffice` is already on `PATH` or installed at `C:\Program Files\LibreOffice\program\soffice.exe`
 
-## 2. Backend Setup (Available starting Phase 1)
+## 2. Backend Setup
 
 ```powershell
 python -m venv .venv
@@ -38,13 +38,14 @@ pip install -r backend\requirements.txt
 uvicorn app.main:app --app-dir backend --reload --port 8000
 ```
 
-Run backend tests:
+Run backend lint and tests:
 
 ```powershell
-pytest backend\tests
+ruff check backend
+pytest backend\tests -v
 ```
 
-## 3. Frontend Setup (Available starting Phase 1)
+## 3. Frontend Setup
 
 ```powershell
 cd frontend

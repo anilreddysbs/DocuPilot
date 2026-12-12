@@ -106,6 +106,7 @@ Scope:
 
 Acceptance:
 - [x] All tests, linters, type checks, security checks, and production builds pass without skipped/disabled failing tests (`23 passed` pytest, `4 passed` Vitest, `ruff`, `eslint`, `vite build`, bundle secret scan).
+- Committed & pushed to `main` (`ea6e55b1ceb3647639e2ab0088ff4fdf8edc0d38`).
 
 ## Phase 9 — Deployment to Render Free
 
@@ -115,4 +116,5 @@ Scope:
 - Local Docker test and Render Free deployment + live mobile/API smoke test.
 
 Acceptance:
-- Public HTTPS URL responds cleanly, health check and end-to-end smoke test pass, no billing/card required.
+- [x] Render Free no-card/no-billing documentation verified; multi-stage `Dockerfile`, `render.yaml`, and single-origin production serving configured & tested (`25 passed` pytest, `4 passed` Vitest).
+- [ ] Local Docker build (Docker CLI not installed locally) and live Render Free provisioning (requires interactive Render account login & user secrets `APP_ACCESS_PASSWORD` + `GEMINI_API_KEY`).
