@@ -9,7 +9,7 @@ Implement one phase at a time in sequence, verifying tests, builds, and Git hygi
 - [x] Antigravity `AGENTS.md` and all seven skills validated.
 - [x] Secret-safe `.gitignore`, `.env.example`, and CI skeleton configured.
 - [x] Local prerequisites checked (`git`, `python`, `node`/`npm`, `soffice`).
-- [ ] Initial foundation committed and pushed to `origin main`.
+- [x] Initial foundation committed and pushed to `origin main` (`1ea1739b55dacf7fd2362245becd75dab3231950`).
 
 ## Phase 1 — Application foundation
 
@@ -20,10 +20,10 @@ Scope:
 - Typed API client, global error handling, loading states.
 
 Acceptance:
-- FastAPI starts and health/auth endpoints respond properly.
-- React builds cleanly and connects to backend.
-- Login works; invalid credentials are rejected.
-- Mobile layout renders cleanly; no secrets are committed.
+- [x] FastAPI starts and health/auth endpoints respond properly (`6 passed` pytest + live uvicorn smoke test).
+- [x] React builds cleanly and connects to backend (`eslint`, `vitest`, `tsc -b && vite build`).
+- [x] Login works; invalid credentials are rejected.
+- [x] Mobile layout renders cleanly; no secrets are committed.
 
 ## Phase 2 — Document upload, reading and preview
 
