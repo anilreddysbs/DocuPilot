@@ -52,6 +52,7 @@ Scope:
 Acceptance:
 - [x] Missing API key yields clear warning/error; tests mock Gemini responses (`15 passed` pytest + `2 passed` Vitest).
 - [x] Invalid model outputs are safely rejected; approval is required before editing.
+- Committed & pushed to `main` (`e14e1267a29acecb2de1016bdb76c43703591609`).
 
 ## Phase 4 — DOCX editing engine
 
@@ -61,7 +62,7 @@ Scope:
 - Protected program code/output guardrails and copy-on-edit revision creation.
 
 Acceptance:
-- Representative synthetic DOCX tests pass for multi-run text, tables, headers/footers, formatting retention, protected sections, and original byte-for-byte integrity.
+- [x] Representative synthetic DOCX tests pass for multi-run text, tables, headers/footers, formatting retention, protected sections, and original byte-for-byte integrity (`17 passed` pytest).
 
 ## Phase 5 — PDF editing and format conversion
 
