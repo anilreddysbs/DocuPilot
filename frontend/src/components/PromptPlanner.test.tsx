@@ -118,4 +118,35 @@ describe("PromptPlanner", () => {
     fireEvent.click(screen.getByRole("button", { name: /reject plan/i }));
     expect(onRejectPlan).toHaveBeenCalled();
   });
+
+  it("displays fallback notification banner when fallback_occurred is true", () => {
+    render(
+      <PromptPlanner
+        analysis={sampleAnalysis}
+        geminiConfigured={true}
+        planning={false}
+        planError={null}
+        plan={{
+          ...samplePlan,
+          model_used: "gemini-3.6-flash",
+          execution_info: {
+            selected_model: "gemini-3.8-flash",
+            actual_model_used: "gemini-3.6-flash",
+            fallback_occurred: true,
+            attempts: 2,
+            last_http_status: 200,
+            execution_duration_ms: 210,
+            status_notice:
+              "Your preferred AI model was temporarily unavailable. DocuPilot successfully switched to another approved model.",
+          },
+        }}
+        onGeneratePlan={vi.fn()}
+        onRejectPlan={vi.fn()}
+      />
+    );
+
+    expect(
+      screen.getByText(/preferred AI model was temporarily unavailable/i)
+    ).toBeInTheDocument();
+  });
 });

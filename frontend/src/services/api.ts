@@ -1,7 +1,7 @@
 import type { ApiErrorPayload, HealthStatus, PublicConfig, SessionStatus } from "../types/api";
 import type { DocumentAnalysis, DocumentFormat } from "../types/document";
 import type { ConvertResponse, EditExecutionResponse } from "../types/execution";
-import type { EditPlan } from "../types/plan";
+import type { AIStatusResponse, DiscoveredModelInfo, EditPlan } from "../types/plan";
 
 export function base64ToBlob(base64: string, mimeType: string): Blob {
   const binary = atob(base64);
@@ -106,6 +106,12 @@ export const apiClient = {
 
       xhr.send(formData);
     }),
+  getAiStatus: () => requestJson<AIStatusResponse>("/api/ai/status"),
+  refreshAiModels: () =>
+    requestJson<AIStatusResponse>("/api/ai/refresh-models", {
+      method: "POST",
+    }),
+  getAiModels: () => requestJson<DiscoveredModelInfo[]>("/api/ai/models"),
   generatePlan: (prompt: string, analysis: DocumentAnalysis) =>
     requestJson<EditPlan>("/api/plans/generate", {
       method: "POST",

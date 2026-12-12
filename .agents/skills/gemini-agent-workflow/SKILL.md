@@ -21,14 +21,16 @@ Gemini interprets user intent and proposes structured operations. Python service
 8. Only after approval, dispatch the validated operations to deterministic services.
 9. Run QA and report exact applied/skipped/failed operations.
 
-## Cost and reliability
+## Cost, discovery, and reliability
 
-- Reuse a single provider adapter and central configuration.
+- Reuse a single provider adapter, `GeminiModelRegistry` (6-hour cache), and central configuration.
+- Discover models via `client.models.list()`, filter by `supported_actions` (`generateContent`) and the approved free-tier Flash allowlist (`GEMINI_ALLOWED_MODELS`), and exclude preview/experimental models by default.
+- Remember that listing a model does not guarantee project-level free quota; stop immediately on project-wide 429 quota exhaustion or 401/403 auth errors without switching models.
+- Disable nested SDK retries (`HttpRetryOptions(attempts=1)`) when using our bounded failover loop across `GEMINI_MODEL` and `GEMINI_FALLBACK_MODELS`.
 - Prefer one planning call for a prompt; do not call separate models for trivial text replacement or formatting.
 - Keep prompts concise and send only relevant snippets, not whole files by default.
-- Set timeouts, bounded retries, and graceful rate-limit handling.
 - Never retry a mutation blindly. Editing execution must be idempotent or guarded by revision IDs and expected old content.
-- Mock the Gemini adapter in tests. Do not make CI dependent on live API quotas.
+- Mock both discovery and generation adapters in tests. Do not make CI dependent on live API quotas.
 
 ## Human approval
 

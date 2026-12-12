@@ -14,6 +14,16 @@ services:
         value: ""
       - key: GEMINI_MODEL
         value: gemini-3.8-flash
+      - key: GEMINI_FALLBACK_MODELS
+        value: gemini-3.6-flash,gemini-3.1-flash-lite
+      - key: GEMINI_ALLOWED_MODELS
+        value: gemini-3.8-flash,gemini-3.6-flash,gemini-3.1-flash-lite
+      - key: GEMINI_MODEL_CACHE_TTL_SECONDS
+        value: "21600"
+      - key: GEMINI_AUTO_FALLBACK
+        value: "true"
+      - key: GEMINI_ALLOW_PREVIEW_MODELS
+        value: "false"
       - key: GEMINI_TIMEOUT_SECONDS
         value: "45"
       - key: MAX_UPLOAD_MB

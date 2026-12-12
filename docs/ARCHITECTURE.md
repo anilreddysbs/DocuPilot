@@ -16,8 +16,9 @@ Mobile / Desktop Browser (React PWA)
             |      +-- PDF text extraction adapter
             |
             +-- AI Planning Layer (Gemini Developer API)
-            |      +-- Prompt normalization
-            |      +-- Structured edit plan
+            |      +-- Dynamic model discovery & 6h cache (GeminiModelRegistry)
+            |      +-- Bounded retry & free-tier Flash failover
+            |      +-- Prompt normalization & structured edit plan
             |      +-- Pydantic validation / policy checks
             |
             +-- Editing Engine (deterministic Python)
@@ -43,20 +44,23 @@ Mobile / Desktop Browser (React PWA)
 - **Local files first.** Use a private data directory, strict size limits and retention cleanup. Do not use the frontend public folder.
 - **Render actual output.** PDF.js previews generated PDFs. For DOCX, convert a copy to PDF with LibreOffice for preview. Never present a fabricated HTML rendering as if it were the actual page layout.
 
-## 3. API surface (proposed; not implemented yet)
+## 3. API surface (implemented)
 
 | Method | Endpoint | Purpose |
 |---|---|---|
-| GET | `/api/v1/health` | Health check |
-| POST | `/api/v1/documents` | Upload a PDF/DOCX |
-| GET | `/api/v1/documents/{document_id}` | Document metadata and revision list |
-| GET | `/api/v1/documents/{document_id}/preview` | Preview manifest / first revision |
-| POST | `/api/v1/documents/{document_id}/plans` | Create an edit plan from prompt |
-| POST | `/api/v1/documents/{document_id}/plans/{plan_id}/approve` | Approve plan and create a revision |
-| GET | `/api/v1/documents/{document_id}/revisions/{revision_id}` | Revision metadata and change summary |
-| POST | `/api/v1/documents/{document_id}/revisions/{revision_id}/revert` | Create a new revision from an earlier revision |
-| POST | `/api/v1/documents/{document_id}/exports` | Export selected revision as DOCX/PDF |
-| GET | `/api/v1/downloads/{download_id}` | Authorized download |
+| GET | `/api/health` | Health check |
+| GET | `/api/config` | Safe public limits and capability flags |
+| POST | `/api/auth/login` | Shared-password session login |
+| POST | `/api/auth/logout` | Clear session cookie |
+| GET | `/api/auth/session` | Current session status |
+| GET | `/api/ai/status` | Gemini discovery status, cache expiry, and last execution info |
+| POST | `/api/ai/refresh-models` | Force-refresh eligible Gemini models |
+| GET | `/api/ai/models` | Sanitized eligible Gemini models list |
+| POST | `/api/documents/analyze` | Validate PDF/DOCX and extract structured `DocumentAnalysis` |
+| POST | `/api/plans/generate` | Generate validated edit plan with automatic model failover |
+| POST | `/api/edits/apply` | Apply approved operations to a copy and run QA |
+| POST | `/api/exports/convert` | Convert DOCX/PDF revision with explicit warnings |
+| POST | `/api/exports/download` | Stream validated/converted DOCX or PDF attachment |
 
 Use opaque IDs. Do not expose physical paths. Add authentication and rate limits before public deployment.
 

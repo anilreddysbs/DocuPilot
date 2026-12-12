@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Columns2, Download, Eye, FileDiff, FileText, Sparkles } from "lucide-react";
+import { AiStatusCard } from "../components/AiStatusCard";
 import { DiffViewer } from "../components/DiffViewer";
 import { DocumentAnalysisPanel } from "../components/DocumentAnalysisPanel";
 import { DocxPreview } from "../components/DocxPreview";
@@ -11,7 +12,7 @@ import { Badge, Button, Card } from "../components/ui";
 import { apiClient, base64ToBlob } from "../services/api";
 import type { PublicConfig } from "../types/api";
 import type { DocumentFormat, RevisionRecord, StoredDocumentRecord } from "../types/document";
-import type { EditPlan } from "../types/plan";
+import type { AIStatusResponse, EditPlan } from "../types/plan";
 
 interface WorkspacePageProps {
   config: PublicConfig | null;
@@ -41,9 +42,42 @@ export function WorkspacePage({
   const [actionMessage, setActionMessage] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [plan, setPlan] = useState<EditPlan | null>(null);
+  const [aiStatus, setAiStatus] = useState<AIStatusResponse | null>(null);
+  const [aiRefreshing, setAiRefreshing] = useState(false);
+  const [aiStatusError, setAiStatusError] = useState<string | null>(null);
   const [lastPrompt, setLastPrompt] = useState("");
   const [mobileTab, setMobileTab] = useState<MobilePreviewTab>("updated");
   const [sideBySide, setSideBySide] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+    apiClient
+      .getAiStatus()
+      .then((res) => {
+        if (active) setAiStatus(res);
+      })
+      .catch(() => {
+        // Non-blocking status fetch
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleRefreshAiModels = async () => {
+    setAiRefreshing(true);
+    setAiStatusError(null);
+    try {
+      const updated = await apiClient.refreshAiModels();
+      setAiStatus(updated);
+    } catch (err) {
+      setAiStatusError(
+        err instanceof Error ? err.message : "Unable to refresh AI model registry."
+      );
+    } finally {
+      setAiRefreshing(false);
+    }
+  };
 
   if (!activeDocument) {
     return (
@@ -84,8 +118,12 @@ export function WorkspacePage({
     try {
       const nextPlan = await apiClient.generatePlan(prompt, activeAnalysis);
       setPlan(nextPlan);
+      const updatedStatus = await apiClient.getAiStatus().catch(() => null);
+      if (updatedStatus) setAiStatus(updatedStatus);
     } catch (err) {
       setPlanError(err instanceof Error ? err.message : "Failed to generate edit plan.");
+      const updatedStatus = await apiClient.getAiStatus().catch(() => null);
+      if (updatedStatus) setAiStatus(updatedStatus);
     } finally {
       setPlanning(false);
     }
@@ -326,7 +364,7 @@ export function WorkspacePage({
         <div className="space-y-4 lg:col-span-5">
           <PromptPlanner
             analysis={activeAnalysis}
-            geminiConfigured={Boolean(config?.gemini_configured)}
+            geminiConfigured={Boolean(aiStatus?.gemini_configured ?? config?.gemini_configured)}
             planning={planning}
             applying={applying}
             planError={planError}
@@ -334,6 +372,13 @@ export function WorkspacePage({
             onGeneratePlan={handleGeneratePlan}
             onRejectPlan={() => setPlan(null)}
             onApplyApproved={handleApplyApproved}
+          />
+
+          <AiStatusCard
+            status={aiStatus}
+            refreshing={aiRefreshing}
+            error={aiStatusError}
+            onRefresh={handleRefreshAiModels}
           />
 
           <RevisionHistoryPanel

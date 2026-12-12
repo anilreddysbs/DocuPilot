@@ -1,10 +1,11 @@
-"""Instruction Planner Agent backed by Google Gemini Developer API (google-genai)."""
+"""Instruction Planner Agent with dynamic Gemini model discovery and automatic failover."""
 
 from __future__ import annotations
 
 import json
 import time
-from typing import Protocol
+from dataclasses import dataclass
+from typing import Literal, Protocol
 
 from fastapi import HTTPException, status
 from google import genai
@@ -13,8 +14,10 @@ from pydantic import ValidationError
 
 from app.core.config import Settings
 from app.core.logging import get_logger
+from app.schemas.ai import ModelExecutionInfo
 from app.schemas.document import DocumentAnalysis
 from app.schemas.plan import EditPlan, GeminiPlanDraft
+from app.services.gemini_model_registry import GeminiModelRegistry
 from app.services.plan_validator import validate_and_enrich_plan
 
 logger = get_logger(__name__)
@@ -37,6 +40,11 @@ CRITICAL RULES:
      pdf_remove_pages, pdf_reorder_pages, convert_pdf_to_docx.
 """
 
+FALLBACK_USER_NOTICE = (
+    "Your preferred AI model was temporarily unavailable. "
+    "DocuPilot successfully switched to another approved model."
+)
+
 
 class PlannerClientProtocol(Protocol):
     """Protocol for dependency-injectable Gemini planner clients (easy mocking in tests)."""
@@ -48,6 +56,36 @@ class PlannerClientProtocol(Protocol):
         model: str,
         timeout_seconds: int,
     ) -> GeminiPlanDraft: ...
+
+
+class SafetyBlockedError(RuntimeError):
+    """Raised when Gemini refuses generation due to safety policy."""
+
+
+class MalformedPlanOutputError(RuntimeError):
+    """Raised when Gemini returns invalid JSON or schema-invalid output."""
+
+
+@dataclass(frozen=True)
+class ClassifiedError:
+    """Normalized classification of a Gemini API failure for failover policy."""
+
+    category: Literal[
+        "auth",
+        "invalid_request",
+        "schema_incompatible",
+        "safety",
+        "malformed_output",
+        "model_not_found",
+        "model_rate_limit",
+        "project_quota",
+        "transient",
+    ]
+    http_status: int | None
+    retry_same_model: bool
+    allow_fallback: bool
+    sanitized_reason: str
+    user_detail: str
 
 
 def build_compact_document_context(analysis: DocumentAnalysis) -> str:
@@ -81,10 +119,197 @@ def build_compact_document_context(analysis: DocumentAnalysis) -> str:
     return "\n".join(lines)
 
 
+def _extract_http_status(exc: Exception) -> int | None:
+    for attr in ("code", "status_code"):
+        val = getattr(exc, attr, None)
+        if isinstance(val, int) and 100 <= val <= 599:
+            return val
+    msg = str(exc)
+    for code in (400, 401, 403, 404, 408, 429, 500, 502, 503, 504):
+        if f"{code} " in msg or f"status={code}" in msg or f"HTTP {code}" in msg:
+            return code
+    return None
+
+
+def classify_gemini_error(exc: Exception) -> ClassifiedError:
+    """Apply strict failover rules based on HTTP status and error details."""
+    if isinstance(exc, SafetyBlockedError):
+        return ClassifiedError(
+            category="safety",
+            http_status=None,
+            retry_same_model=False,
+            allow_fallback=False,
+            sanitized_reason="Generation blocked by safety filter.",
+            user_detail=(
+                "The AI planner could not process this prompt or document excerpt due to a safety "
+                "policy check. Please rephrase the editing instruction."
+            ),
+        )
+
+    if isinstance(exc, MalformedPlanOutputError):
+        return ClassifiedError(
+            category="malformed_output",
+            http_status=None,
+            retry_same_model=False,
+            allow_fallback=False,
+            sanitized_reason="AI returned invalid JSON or schema-mismatched output.",
+            user_detail=(
+                "AI planner returned a malformed edit plan. Please refine your prompt and retry."
+            ),
+        )
+
+    code = _extract_http_status(exc)
+    status_str = str(getattr(exc, "status", "") or "").upper()
+    msg_lower = str(exc).lower()
+
+    if code in (401, 403) or any(
+        tok in msg_lower or tok in status_str
+        for tok in (
+            "api_key_invalid",
+            "api key not valid",
+            "unauthenticated",
+            "permission_denied",
+            "unauthorized",
+            "invalid api key",
+        )
+    ):
+        return ClassifiedError(
+            category="auth",
+            http_status=code or 401,
+            retry_same_model=False,
+            allow_fallback=False,
+            sanitized_reason=f"Authentication/permission rejected ({code or 401}).",
+            user_detail=(
+                "Gemini API authentication or permission failed. "
+                "Verify GEMINI_API_KEY configuration."
+            ),
+        )
+
+    if code == 404 or "not_found" in status_str or (
+        "not found" in msg_lower and "model" in msg_lower
+    ) or "is not supported for generatecontent" in msg_lower:
+        return ClassifiedError(
+            category="model_not_found",
+            http_status=404,
+            retry_same_model=False,
+            allow_fallback=True,
+            sanitized_reason="Candidate model unavailable (404).",
+            user_detail="Selected Gemini model is unavailable for this API key.",
+        )
+
+    if code == 400 or "invalid_argument" in status_str:
+        schema_incompat = any(
+            tok in msg_lower
+            for tok in (
+                "response_schema",
+                "response_mime_type",
+                "structured output",
+                "json mode",
+                "schema is not supported",
+                "unsupported schema",
+            )
+        )
+        if schema_incompat:
+            return ClassifiedError(
+                category="schema_incompatible",
+                http_status=400,
+                retry_same_model=False,
+                allow_fallback=True,
+                sanitized_reason="Model incompatible with structured output schema (400).",
+                user_detail="Model does not support the structured edit-plan schema.",
+            )
+        return ClassifiedError(
+            category="invalid_request",
+            http_status=400,
+            retry_same_model=False,
+            allow_fallback=False,
+            sanitized_reason="Invalid request rejected by Gemini API (400).",
+            user_detail=(
+                "The edit planning request was rejected as invalid. Please refine your prompt."
+            ),
+        )
+
+    is_rate_error = (
+        code == 429
+        or "resource_exhausted" in status_str
+        or "quota" in msg_lower
+        or "rate" in msg_lower
+    )
+    if is_rate_error:
+        # Distinguish model-specific throttling from project-wide quota exhaustion
+        model_specific_hints = (
+            "per model",
+            "per_model",
+            "model_rpm",
+            "model_tpm",
+            "model overloaded",
+            "model capacity",
+            "specific model",
+            "try another model",
+        )
+        project_quota_hints = (
+            "project",
+            "billing",
+            "daily",
+            "per_day",
+            "free_tier_requests",
+            "plan and billing",
+            "quota exceeded",
+            "limit: 0",
+        )
+        is_model_specific = any(tok in msg_lower for tok in model_specific_hints)
+        has_project_hint = any(tok in msg_lower for tok in project_quota_hints)
+        is_project_wide = has_project_hint and not is_model_specific
+
+        if is_model_specific and not is_project_wide:
+            return ClassifiedError(
+                category="model_rate_limit",
+                http_status=429,
+                retry_same_model=False,
+                allow_fallback=True,
+                sanitized_reason="Model-specific rate limit reached (429).",
+                user_detail="Model rate limit reached.",
+            )
+        return ClassifiedError(
+            category="project_quota",
+            http_status=429,
+            retry_same_model=False,
+            allow_fallback=False,
+            sanitized_reason="Project-wide Gemini quota exhausted (429).",
+            user_detail=(
+                "Gemini API project quota or rate limit exceeded. "
+                "Switching models cannot bypass project-wide quota; please retry later."
+            ),
+        )
+
+    if code in (500, 502, 503, 504, 408) or any(
+        tok in msg_lower
+        for tok in ("timeout", "timed out", "unavailable", "connection", "network", "reset")
+    ):
+        return ClassifiedError(
+            category="transient",
+            http_status=code or 503,
+            retry_same_model=True,
+            allow_fallback=True,
+            sanitized_reason=f"Transient model error ({code or 'timeout'}).",
+            user_detail="AI service temporarily unavailable.",
+        )
+
+    return ClassifiedError(
+        category="transient",
+        http_status=code,
+        retry_same_model=False,
+        allow_fallback=True,
+        sanitized_reason=f"Unexpected AI provider error ({code or type(exc).__name__}).",
+        user_detail="AI planning service encountered a temporary error.",
+    )
+
+
 class GoogleGenAIPlannerClient:
     """Real Google Gemini Developer API client using the official google-genai SDK."""
 
     def __init__(self, api_key: str) -> None:
+        # Disable SDK's 5-attempt nested retry loop so failover manager controls bounded retries.
         self._client = genai.Client(api_key=api_key)
 
     def generate_plan_draft(
@@ -104,64 +329,48 @@ class GoogleGenAIPlannerClient:
             response_mime_type="application/json",
             response_schema=GeminiPlanDraft,
             temperature=0.1,
-            http_options=types.HttpOptions(timeout=timeout_seconds * 1000),
-        )
-
-        last_exc: Exception | None = None
-        for attempt in range(3):
-            try:
-                response = self._client.models.generate_content(
-                    model=model,
-                    contents=contents,
-                    config=config,
-                )
-                raw_text = (response.text or "").strip()
-                if not raw_text:
-                    raise ValueError("Gemini returned an empty response.")
-                parsed = json.loads(raw_text)
-                return GeminiPlanDraft.model_validate(parsed)
-            except (json.JSONDecodeError, ValidationError, ValueError) as exc:
-                logger.warning("Gemini returned invalid structured plan: %s", exc)
-                raise HTTPException(
-                    status_code=status.HTTP_502_BAD_GATEWAY,
-                    detail=(
-                        "AI planner returned a malformed edit plan. "
-                        "Please refine your prompt and retry."
-                    ),
-                ) from exc
-            except Exception as exc:
-                last_exc = exc
-                msg = str(exc).lower()
-                if any(tok in msg for tok in ("429", "quota", "rate", "resource_exhausted")):
-                    if attempt < 2:
-                        time.sleep(1.5 * (attempt + 1))
-                        continue
-                    raise HTTPException(
-                        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                        detail="Gemini API rate limit or quota exceeded. Please retry shortly.",
-                    ) from exc
-                if attempt < 2 and any(tok in msg for tok in ("503", "unavailable", "timeout")):
-                    time.sleep(1.0 * (attempt + 1))
-                    continue
-                break
-
-        err_type = type(last_exc).__name__ if last_exc else "unknown"
-        logger.error("Gemini API planning error: %s", err_type)
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=(
-                "Failed to generate edit plan from Gemini API. "
-                "Check GEMINI_API_KEY and GEMINI_MODEL."
+            http_options=types.HttpOptions(
+                timeout=timeout_seconds * 1000,
+                retry_options=types.HttpRetryOptions(attempts=1),
             ),
         )
 
+        response = self._client.models.generate_content(
+            model=model,
+            contents=contents,
+            config=config,
+        )
+
+        # Check explicit safety block before parsing JSON
+        candidates = getattr(response, "candidates", None) or []
+        for cand in candidates:
+            finish = str(getattr(cand, "finish_reason", "") or "").upper()
+            if "SAFETY" in finish or "PROHIBITED" in finish:
+                raise SafetyBlockedError(f"Blocked by finish_reason={finish}")
+
+        raw_text = (getattr(response, "text", None) or "").strip()
+        if not raw_text:
+            raise MalformedPlanOutputError("Gemini returned an empty response.")
+
+        try:
+            parsed = json.loads(raw_text)
+            return GeminiPlanDraft.model_validate(parsed)
+        except (json.JSONDecodeError, ValidationError, ValueError) as exc:
+            raise MalformedPlanOutputError(f"Invalid plan schema: {type(exc).__name__}") from exc
+
 
 class InstructionPlannerAgent:
-    """Orchestrates prompt planning and strict Pydantic plan validation."""
+    """Orchestrates dynamic model selection, bounded retries, failover, and Pydantic validation."""
 
-    def __init__(self, settings: Settings, client: PlannerClientProtocol | None = None) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        client: PlannerClientProtocol | None = None,
+        registry: GeminiModelRegistry | None = None,
+    ) -> None:
         self._settings = settings
         self._client = client
+        self._registry = registry or GeminiModelRegistry(settings=settings)
 
     def _resolve_client(self) -> PlannerClientProtocol:
         if self._client is not None:
@@ -179,20 +388,165 @@ class InstructionPlannerAgent:
 
     def create_plan(self, user_prompt: str, analysis: DocumentAnalysis) -> EditPlan:
         client = self._resolve_client()
-        draft = client.generate_plan_draft(
-            user_prompt=user_prompt,
-            analysis=analysis,
-            model=self._settings.gemini_model,
-            timeout_seconds=self._settings.gemini_timeout_seconds,
-        )
-        try:
-            return validate_and_enrich_plan(
-                draft=draft,
-                analysis=analysis,
-                model_used=self._settings.gemini_model,
+        candidates = self._registry.get_candidate_model_ids()
+        if not candidates and self._client is not None:
+            # When tests inject a mock planner client without a live API key, use configured order.
+            candidates = (
+                self._settings.gemini_candidate_order
+                if self._settings.gemini_auto_fallback
+                else self._settings.gemini_candidate_order[:1]
             )
-        except ValueError as exc:
+        if not candidates:
             raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=str(exc),
-            ) from exc
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=(
+                    "No eligible approved Gemini Flash models are currently available. "
+                    "Refresh model discovery or check your API key configuration."
+                ),
+            )
+
+        selected_model = candidates[0]
+        started = time.monotonic()
+        total_attempts = 0
+        last_classified: ClassifiedError | None = None
+        refreshed_after_404 = False
+
+        idx = 0
+        while idx < len(candidates):
+            model_id = candidates[idx]
+            max_tries_for_model = 2  # at most 1 bounded retry on transient errors
+
+            for local_try in range(max_tries_for_model):
+                total_attempts += 1
+                try:
+                    draft = client.generate_plan_draft(
+                        user_prompt=user_prompt,
+                        analysis=analysis,
+                        model=model_id,
+                        timeout_seconds=self._settings.gemini_timeout_seconds,
+                    )
+                    plan = validate_and_enrich_plan(
+                        draft=draft,
+                        analysis=analysis,
+                        model_used=model_id,
+                    )
+                    duration_ms = max(0, int((time.monotonic() - started) * 1000))
+                    fallback_occurred = model_id != selected_model
+                    reason_text = last_classified.sanitized_reason if last_classified else None
+                    exec_info = ModelExecutionInfo(
+                        selected_model=selected_model,
+                        actual_model_used=model_id,
+                        fallback_occurred=fallback_occurred,
+                        attempts=total_attempts,
+                        last_http_status=200,
+                        execution_duration_ms=duration_ms,
+                        failure_reason=reason_text,
+                        status_notice=FALLBACK_USER_NOTICE if fallback_occurred else None,
+                    )
+                    plan.execution_info = exec_info
+                    self._registry.record_execution(exec_info)
+                    if fallback_occurred:
+                        logger.info(
+                            "Fallback model succeeded: %s. Validated editing plan returned.",
+                            model_id,
+                        )
+                    return plan
+                except HTTPException:
+                    raise
+                except ValueError as exc:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=str(exc),
+                    ) from exc
+                except Exception as exc:
+                    classified = classify_gemini_error(exc)
+                    last_classified = classified
+
+                    if not classified.allow_fallback:
+                        duration_ms = max(0, int((time.monotonic() - started) * 1000))
+                        self._registry.record_execution(
+                            ModelExecutionInfo(
+                                selected_model=selected_model,
+                                actual_model_used=model_id,
+                                fallback_occurred=(model_id != selected_model),
+                                attempts=total_attempts,
+                                last_http_status=classified.http_status,
+                                execution_duration_ms=duration_ms,
+                                failure_reason=classified.sanitized_reason,
+                            )
+                        )
+                        http_code = (
+                            status.HTTP_401_UNAUTHORIZED
+                            if classified.category == "auth"
+                            else status.HTTP_429_TOO_MANY_REQUESTS
+                            if classified.category == "project_quota"
+                            else status.HTTP_400_BAD_REQUEST
+                            if classified.category in {"invalid_request", "safety"}
+                            else status.HTTP_502_BAD_GATEWAY
+                        )
+                        raise HTTPException(
+                            status_code=http_code,
+                            detail=classified.user_detail,
+                        ) from exc
+
+                    if classified.retry_same_model and local_try == 0:
+                        logger.warning(
+                            "Model %s transient error (%s); retrying once.",
+                            model_id,
+                            classified.http_status or classified.category,
+                        )
+                        time.sleep(0.2)
+                        continue
+
+                    if classified.category in {"model_not_found", "schema_incompatible"}:
+                        self._registry.mark_model_unavailable(model_id, classified.sanitized_reason)
+                        if (
+                            classified.category == "model_not_found"
+                            and not refreshed_after_404
+                            and self._settings.gemini_auto_fallback
+                        ):
+                            refreshed_after_404 = True
+                            self._registry.refresh_models(clear_unavailable=False)
+                            refreshed = self._registry.get_candidate_model_ids()
+                            if refreshed:
+                                candidates = refreshed
+                                idx = -1  # restart scan from remaining eligible candidates
+
+                    break
+
+            next_idx = idx + 1
+            if not self._settings.gemini_auto_fallback:
+                break
+            if next_idx < len(candidates):
+                logger.warning(
+                    "Model %s unavailable (%s). Retrying with approved fallback model: %s.",
+                    model_id,
+                    last_classified.http_status if last_classified else "error",
+                    candidates[next_idx],
+                )
+            idx = next_idx
+
+        duration_ms = max(0, int((time.monotonic() - started) * 1000))
+        final_reason = (
+            last_classified.sanitized_reason
+            if last_classified
+            else "All eligible models failed."
+        )
+        self._registry.record_execution(
+            ModelExecutionInfo(
+                selected_model=selected_model,
+                actual_model_used=candidates[-1] if candidates else selected_model,
+                fallback_occurred=len(candidates) > 1,
+                attempts=total_attempts,
+                last_http_status=last_classified.http_status if last_classified else 503,
+                execution_duration_ms=duration_ms,
+                failure_reason=final_reason,
+            )
+        )
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=(
+                "Approved AI planning models are currently unavailable. "
+                "Please retry in a moment or refresh AI model status."
+            ),
+        )

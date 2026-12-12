@@ -42,6 +42,19 @@ class Settings(BaseSettings):
 
     gemini_api_key: str = Field(default="", alias="GEMINI_API_KEY")
     gemini_model: str = Field(default="gemini-3.8-flash", alias="GEMINI_MODEL")
+    gemini_fallback_models: str = Field(
+        default="gemini-3.6-flash,gemini-3.1-flash-lite",
+        alias="GEMINI_FALLBACK_MODELS",
+    )
+    gemini_allowed_models: str = Field(
+        default="gemini-3.8-flash,gemini-3.6-flash,gemini-3.1-flash-lite",
+        alias="GEMINI_ALLOWED_MODELS",
+    )
+    gemini_model_cache_ttl_seconds: int = Field(
+        default=21600, ge=60, le=86400, alias="GEMINI_MODEL_CACHE_TTL_SECONDS"
+    )
+    gemini_auto_fallback: bool = Field(default=True, alias="GEMINI_AUTO_FALLBACK")
+    gemini_allow_preview_models: bool = Field(default=False, alias="GEMINI_ALLOW_PREVIEW_MODELS")
     gemini_timeout_seconds: int = Field(default=45, ge=5, le=180, alias="GEMINI_TIMEOUT_SECONDS")
 
     docupilot_temp_dir: Path = Field(default=DEFAULT_TEMP_DIR, alias="DOCPILOT_TEMP_DIR")
@@ -75,6 +88,35 @@ class Settings(BaseSettings):
     def allowed_origins(self) -> list[str]:
         origins = [origin.strip() for origin in self.frontend_origin.split(",") if origin.strip()]
         return origins
+
+    @staticmethod
+    def _parse_model_csv(raw: str) -> list[str]:
+        seen: set[str] = set()
+        result: list[str] = []
+        for item in raw.split(","):
+            cleaned = item.strip().removeprefix("models/")
+            if cleaned and cleaned not in seen:
+                seen.add(cleaned)
+                result.append(cleaned)
+        return result
+
+    @property
+    def gemini_fallback_models_list(self) -> list[str]:
+        return self._parse_model_csv(self.gemini_fallback_models)
+
+    @property
+    def gemini_allowed_models_list(self) -> list[str]:
+        return self._parse_model_csv(self.gemini_allowed_models)
+
+    @property
+    def gemini_candidate_order(self) -> list[str]:
+        allowed = set(self.gemini_allowed_models_list)
+        primary = self.gemini_model.strip().removeprefix("models/")
+        ordered: list[str] = []
+        for candidate in [primary, *self.gemini_fallback_models_list]:
+            if candidate and candidate in allowed and candidate not in ordered:
+                ordered.append(candidate)
+        return ordered
 
     @property
     def effective_access_password(self) -> str:

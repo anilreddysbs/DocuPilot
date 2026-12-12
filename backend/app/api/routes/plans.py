@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import anyio
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 
 from app.agents.planner import InstructionPlannerAgent
 from app.core.config import Settings, get_settings
@@ -13,8 +13,12 @@ from app.schemas.plan import EditPlan, PlanRequest
 router = APIRouter(prefix="/plans", tags=["plans"])
 
 
-def get_planner_agent(settings: Settings = Depends(get_settings)) -> InstructionPlannerAgent:
-    return InstructionPlannerAgent(settings=settings)
+def get_planner_agent(
+    request: Request,
+    settings: Settings = Depends(get_settings),
+) -> InstructionPlannerAgent:
+    registry = getattr(request.app.state, "gemini_registry", None)
+    return InstructionPlannerAgent(settings=settings, registry=registry)
 
 
 @router.post("/generate", response_model=EditPlan)

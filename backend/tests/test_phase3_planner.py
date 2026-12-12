@@ -77,7 +77,7 @@ def make_authed_client(settings: Settings | None = None, fake_draft: GeminiPlanD
         APP_ACCESS_PASSWORD="test-password",
         SESSION_SECRET="test-session-secret-1234567890",
         GEMINI_API_KEY="",
-        GEMINI_MODEL="gemini-4-hydrogen",
+        GEMINI_MODEL="gemini-3.8-flash",
     )
     app = create_app(cfg)
     if fake_draft is not None:
@@ -146,7 +146,7 @@ def test_multi_instruction_plan_validation_counts_matches_and_deduplicates():
         assert resp.status_code == 200
         plan = resp.json()
         assert plan["requires_approval"] is True
-        assert plan["model_used"] == "gemini-4-hydrogen"
+        assert plan["model_used"] == "gemini-3.8-flash"
         # Duplicate dropped -> 2 operations remain
         assert len(plan["operations"]) == 2
         # Protected code block excluded from expected_matches (2 matches in doc-p-1 only)

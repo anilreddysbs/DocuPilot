@@ -157,8 +157,17 @@ export function PromptPlanner({
           <div className="space-y-1">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h4 className="text-sm font-semibold">Proposed Edit Plan</h4>
-              <Badge tone="info">{plan.model_used}</Badge>
+              <Badge tone="info">{plan.execution_info?.actual_model_used ?? plan.model_used}</Badge>
             </div>
+            {plan.execution_info?.fallback_occurred && (
+              <div
+                role="status"
+                className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/50 dark:text-amber-200"
+              >
+                {plan.execution_info.status_notice ??
+                  "Your preferred AI model was temporarily unavailable. DocuPilot successfully switched to another approved model."}
+              </div>
+            )}
             <p className="text-xs text-slate-600 dark:text-slate-400">{plan.summary}</p>
             <p className="text-[11px] text-emerald-700 dark:text-emerald-400">
               {plan.protected_sections_note}

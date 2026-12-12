@@ -6,6 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from app.schemas.ai import ModelExecutionInfo
 from app.schemas.document import DocumentAnalysis, DocumentFormat
 
 OperationType = Literal[
@@ -119,6 +120,7 @@ class EditPlan(BaseModel):
     protected_sections_note: str
     warnings: list[str] = Field(default_factory=list)
     model_used: str
+    execution_info: ModelExecutionInfo | None = None
     requires_approval: bool = True
 
 

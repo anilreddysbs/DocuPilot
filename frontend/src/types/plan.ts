@@ -71,6 +71,49 @@ export interface UnsupportedOperationNote {
   reason: string;
 }
 
+export interface DiscoveredModelInfo {
+  model_id: string;
+  raw_name: string;
+  display_name: string;
+  description: string;
+  supported_actions: string[];
+  input_token_limit?: number | null;
+  output_token_limit?: number | null;
+  supports_generate_content: boolean;
+  is_preview_or_experimental: boolean;
+  is_primary: boolean;
+  priority_rank: number;
+  unavailable_reason?: string | null;
+}
+
+export interface ModelExecutionInfo {
+  selected_model: string;
+  actual_model_used: string;
+  fallback_occurred: boolean;
+  attempts: number;
+  last_http_status?: number | null;
+  execution_duration_ms: number;
+  failure_reason?: string | null;
+  status_notice?: string | null;
+}
+
+export interface AIStatusResponse {
+  gemini_configured: boolean;
+  auto_fallback_enabled: boolean;
+  allow_preview_models: boolean;
+  primary_model: string;
+  configured_fallbacks: string[];
+  allowed_models: string[];
+  eligible_models: DiscoveredModelInfo[];
+  cached_at?: string | null;
+  cache_expires_at?: string | null;
+  cache_ttl_seconds: number;
+  discovery_status: "ready" | "unconfigured" | "discovery_failed" | "empty";
+  discovery_note: string;
+  quota_disclaimer: string;
+  last_execution?: ModelExecutionInfo | null;
+}
+
 export interface EditPlan {
   plan_id: string;
   document_id: string;
@@ -83,5 +126,6 @@ export interface EditPlan {
   protected_sections_note: string;
   warnings: string[];
   model_used: string;
+  execution_info?: ModelExecutionInfo | null;
   requires_approval: boolean;
 }

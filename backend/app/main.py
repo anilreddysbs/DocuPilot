@@ -9,10 +9,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.api.routes import auth, config, documents, edits, exports, health, plans
+from app.api.routes import ai, auth, config, documents, edits, exports, health, plans
 from app.core.config import REPO_ROOT, Settings, get_settings
 from app.core.logging import configure_logging, get_logger
 from app.core.security import LoginRateLimiter
+from app.services.gemini_model_registry import GeminiModelRegistry
 
 logger = get_logger(__name__)
 
@@ -43,6 +44,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
 
     application.dependency_overrides[get_settings] = lambda: settings
     application.state.settings = settings
+    application.state.gemini_registry = GeminiModelRegistry(settings=settings)
     application.state.login_rate_limiter = LoginRateLimiter(
         max_attempts=settings.login_rate_limit_attempts,
         window_seconds=settings.login_rate_limit_window_seconds,
@@ -81,6 +83,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
     # Primary /api routes plus /api/v1 compatibility prefix
     for prefix in ("/api", "/api/v1"):
         application.include_router(health.router, prefix=prefix)
+        application.include_router(ai.router, prefix=prefix)
         application.include_router(config.router, prefix=prefix)
         application.include_router(auth.router, prefix=prefix)
         application.include_router(documents.router, prefix=prefix)

@@ -10,6 +10,8 @@ vi.mock("../services/api", async () => {
   return {
     ...actual,
     apiClient: {
+      getAiStatus: vi.fn(),
+      refreshAiModels: vi.fn(),
       generatePlan: vi.fn(),
       applyApprovedEdits: vi.fn(),
       convertDocument: vi.fn(),
@@ -88,6 +90,32 @@ function createDocRecord(): StoredDocumentRecord {
 describe("WorkspacePage Phase 6 live preview and versioning", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockedClient.getAiStatus.mockResolvedValue({
+      gemini_configured: true,
+      auto_fallback_enabled: true,
+      allow_preview_models: false,
+      primary_model: "gemini-3.8-flash",
+      configured_fallbacks: ["gemini-3.6-flash", "gemini-3.1-flash-lite"],
+      allowed_models: ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.1-flash-lite"],
+      eligible_models: [
+        {
+          model_id: "gemini-3.8-flash",
+          raw_name: "models/gemini-3.8-flash",
+          display_name: "Gemini 3.8 Flash",
+          description: "",
+          supported_actions: ["generateContent"],
+          supports_generate_content: true,
+          is_preview_or_experimental: false,
+          is_primary: true,
+          priority_rank: 0,
+        },
+      ],
+      cache_ttl_seconds: 21600,
+      discovery_status: "ready",
+      discovery_note: "Discovered 1 eligible model.",
+      quota_disclaimer: "Model discovery confirms capability, not quota.",
+      last_execution: null,
+    });
   });
 
   it("applies approved edits to create Revision #1, renders diffs, and supports undo", async () => {

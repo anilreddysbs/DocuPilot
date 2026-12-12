@@ -25,7 +25,7 @@ DocuPilot is a mobile-first web application. A user uploads a document, describe
 | Mobile experience | Responsive PWA (`manifest.webmanifest` + `sw.js`) |
 | Document previews | PDF.js (PDF) + `docx-preview` (DOCX) |
 | Backend | FastAPI + Uvicorn + Pydantic |
-| AI | Gemini Developer API via `google-genai` (`gemini-3.8-flash` default, configurable via `GEMINI_MODEL`) |
+| AI | Gemini Developer API via `google-genai` (`gemini-3.8-flash` primary with dynamic discovery & free-tier Flash fallback) |
 | Agent orchestration | Modular Python agents (`reader`, `planner`, `editor`, `formatter`, `qa`, `exporter`) with typed workflow state |
 | DOCX operations | `python-docx` with run-preserving editing, formatting, tables, headers/footers, and QA tests |
 | PDF extraction/operations | PyMuPDF (extraction, bounding-box-checked replacement, page ops) + `pdf2docx` (searchable PDF-to-DOCX) |
