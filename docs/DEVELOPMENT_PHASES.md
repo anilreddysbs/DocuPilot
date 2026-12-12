@@ -1,0 +1,111 @@
+# Development Phases and Acceptance Criteria
+
+Implement one phase at a time in sequence, verifying tests, builds, and Git hygiene before moving to the next phase.
+
+## Phase 0 — Repository recovery and foundation
+
+- [x] `.git` metadata recovered and verified (`git status`, `git fsck`).
+- [x] Product, architecture, decisions, local setup, and Git workflow documentation completed.
+- [x] Antigravity `AGENTS.md` and all seven skills validated.
+- [x] Secret-safe `.gitignore`, `.env.example`, and CI skeleton configured.
+- [x] Local prerequisites checked (`git`, `python`, `node`/`npm`, `soffice`).
+- [ ] Initial foundation committed and pushed to `origin main`.
+
+## Phase 1 — Application foundation
+
+Scope:
+- FastAPI app with `/api/health`, `/api/config`, `/api/auth/login`, `/api/auth/logout`, `/api/auth/session`.
+- Shared-password session authentication (fail closed in production if secrets are missing; login rate limiting).
+- React + Vite + TypeScript + Tailwind CSS responsive SaaS workspace shell.
+- Typed API client, global error handling, loading states.
+
+Acceptance:
+- FastAPI starts and health/auth endpoints respond properly.
+- React builds cleanly and connects to backend.
+- Login works; invalid credentials are rejected.
+- Mobile layout renders cleanly; no secrets are committed.
+
+## Phase 2 — Document upload, reading and preview
+
+Scope:
+- Drag-and-drop & browse upload for PDF/DOCX with type, signature, and size validation.
+- Document Reader Agent: DOCX paragraphs/tables/headings/headers/footers; PDF page count/text/block positions/searchable vs scanned detection.
+- Stable block IDs for editable elements.
+- Actual browser previews (`PDF.js` for PDF, `docx-preview` for DOCX).
+- IndexedDB browser persistence for uploaded documents.
+
+Acceptance:
+- DOCX and searchable PDF upload and preview work.
+- Scanned PDF is explicitly detected; invalid files are rejected.
+- Page count is accurate; browser refresh preserves uploaded documents.
+
+## Phase 3 — Gemini integration and AI planning
+
+Scope:
+- `google-genai` integration using backend `GEMINI_API_KEY` and configurable `GEMINI_MODEL`.
+- Instruction Planner Agent with Pydantic-validated structured plans, timeouts, retries, rate-limit handling.
+- Prompt Planner UI showing operations, targets, old/new text, expected matches, risks, unsupported operations, and per-operation/whole-plan approval.
+- Multi-instruction support with duplicate/conflict detection.
+
+Acceptance:
+- Missing API key yields clear warning/error; tests mock Gemini responses.
+- Invalid model outputs are safely rejected; approval is required before editing.
+
+## Phase 4 — DOCX editing engine
+
+Scope:
+- Run-preserving DOCX Content Editing & Formatting Agents (`python-docx`).
+- Exact/repeated replacement, paragraph rewrite, grammar/spelling correction, headings, font/size, alignment, spacing, margins, headers/footers, table cells.
+- Protected program code/output guardrails and copy-on-edit revision creation.
+
+Acceptance:
+- Representative synthetic DOCX tests pass for multi-run text, tables, headers/footers, formatting retention, protected sections, and original byte-for-byte integrity.
+
+## Phase 5 — PDF editing and format conversion
+
+Scope:
+- PyMuPDF text extraction/search, bounding-box-checked replacement (reject overflowing replacements), safe page removal/reordering, metadata inspection.
+- Scanned PDF handling (clear unsupported explanation unless OCR viable).
+- LibreOffice headless DOCX-to-PDF conversion with timeout/temp cleanup/concurrency limit; verified PDF-to-DOCX (`pdf2docx`) with layout warnings.
+
+Acceptance:
+- Automated tests cover safe/overflowing PDF replacements, output integrity, DOCX-to-PDF conversion, and temporary file cleanup.
+
+## Phase 6 — Document workspace, live preview and versioning
+
+Scope:
+- Complete desktop (side-by-side) and mobile (tabbed) document workspace.
+- Live revision creation, IndexedDB persistence, re-rendered preview, undo/restore/compare/delete revisions, and diff visualization.
+
+Acceptance:
+- Preview updates after edit, original stays untouched, undo and reload persistence work, mobile tabs and diff view work accurately.
+
+## Phase 7 — Export, mobile PWA and user experience
+
+Scope:
+- Verified DOCX/PDF downloads with sensible names and progress/error handling.
+- PWA manifest, service worker, icons, offline app shell (clearly noting AI requires connectivity).
+- Recent documents, rename/delete/clear all data, storage usage info, and privacy notice.
+
+Acceptance:
+- Exported DOCX/PDF files open validly, PWA manifest/offline shell work, mobile UX and data deletion work.
+
+## Phase 8 — Security, testing and release hardening
+
+Scope:
+- Comprehensive backend (`pytest`), frontend (`Vitest` + RTL), and E2E (`Playwright` where available) tests.
+- Security audit (auth, cookies, CORS, CSRF/origin, upload/ZIP-bomb limits, path traversal, rate limits, temp cleanup, secrets).
+- Complete GitHub Actions CI pipeline.
+
+Acceptance:
+- All tests, linters, type checks, security checks, and production builds pass without skipped/disabled failing tests.
+
+## Phase 9 — Deployment to Render Free
+
+Scope:
+- Verify Render Free no-card/no-billing documentation.
+- Multi-stage `Dockerfile`, `render.yaml`, single-origin static + API serving, resource limits, secure cookies.
+- Local Docker test and Render Free deployment + live mobile/API smoke test.
+
+Acceptance:
+- Public HTTPS URL responds cleanly, health check and end-to-end smoke test pass, no billing/card required.

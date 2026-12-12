@@ -1,0 +1,21 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "phase/**"]
+  pull_request:
+    branches: [main]
+
+jobs:
+  repo-hygiene:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check required foundation files
+        run: |
+          test -f AGENTS.md
+          test -f README.md
+          test -f .env.example
+          test ! -f .env
+          test -f docs/ARCHITECTURE.md
+          test -f docs/DEVELOPMENT_PHASES.md

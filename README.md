@@ -1,0 +1,118 @@
+# DocuPilot
+
+**AI-assisted document editing for PDF and Word files, with change review, live preview, and export.**
+
+DocuPilot is a mobile-first web application. A user uploads a document, describes the requested changes in natural language, reviews a structured edit plan, approves the changes, previews the resulting document, and downloads the revised file.
+
+> Current repository status: **Foundation only.** The application features have not been implemented yet. This repository contains the product blueprint, engineering guardrails, Antigravity workspace instructions, and the initial folder structure.
+
+## Product principles
+
+1. Preserve the original file. Every edit creates a new revision.
+2. Preview before download. Users can inspect changes and compare the original with the revised document.
+3. AI plans; deterministic code edits. Gemini must return validated operations. Python performs supported document changes.
+4. Never silently invent facts, experiment results, code output, dates, names, or missing content.
+5. Support DOCX and searchable PDFs first. Scanned PDFs/OCR and more complex PDF reflow are later capabilities.
+6. Be mobile-first and installable as a Progressive Web App (PWA).
+7. Minimize cost and data exposure. Use the Gemini Developer API only for the text needed for a requested operation; never expose API keys in the browser.
+
+## Planned stack
+
+| Area | Initial choice |
+|---|---|
+| Frontend | React + Vite + TypeScript |
+| UI styling | Tailwind CSS |
+| Mobile experience | Responsive PWA |
+| PDF preview | PDF.js |
+| Backend | FastAPI |
+| AI | Gemini Developer API via the official Google Gen AI Python SDK |
+| Agent orchestration | Start with an explicit Python workflow; introduce LangGraph only when stateful branching/retries justify it |
+| DOCX operations | python-docx, with explicit limitations and regression tests |
+| PDF extraction/operations | PyMuPDF |
+| DOCX-to-PDF conversion | LibreOffice headless |
+| Persistence | SQLite for the first single-user MVP; isolate persistence behind a repository/service interface |
+| Local file storage | Non-public local data directory; never commit uploaded documents |
+| Deployment target | A no-card/no-billing-required free host, verified again at deployment time |
+
+Do not add Redis, Celery, PostgreSQL, object storage, paid APIs, or a second orchestration framework until a concrete requirement needs it.
+
+## Repository layout
+
+```text
+DocuPilot/
+├── .agents/skills/       # Antigravity workspace skills committed to Git
+├── backend/              # FastAPI application (implementation starts in Phase 1)
+├── frontend/             # React PWA (implementation starts in Phase 1)
+├── docs/                 # Product, architecture, phase, and Git documentation
+├── scripts/              # Local setup and validation helpers
+├── AGENTS.md             # Always-on project instructions for Antigravity
+├── .env.example          # Safe environment variable template; no secrets
+└── README.md
+```
+
+## Local prerequisites
+
+Install these on the development computer:
+
+- Git
+- Python 3.12 or newer (use the same version across local development and deployment where possible)
+- Node.js 22 LTS and npm
+- LibreOffice for DOCX/PDF conversion tests
+- Google Antigravity IDE
+
+Check installations in PowerShell:
+
+```powershell
+git --version
+py --version
+node --version
+npm --version
+```
+
+## Open in Antigravity
+
+1. Extract/open this `DocuPilot` folder on your computer.
+2. In Antigravity, create a project and add this folder as the workspace/repository.
+3. Ensure the agent can read the root `AGENTS.md` and `.agents/skills/` directory.
+4. Start with the prompt in [`docs/ANTIGRAVITY_FIRST_PROMPT.md`](docs/ANTIGRAVITY_FIRST_PROMPT.md).
+5. Ask the agent to work on one phase at a time. Review the diff and run checks before committing.
+
+Antigravity discovers project skills in `.agents/skills/<skill-folder>/SKILL.md`. Use a skill by its slash command (for example, `/fastapi-backend`) or let Antigravity activate it based on the task. Root `AGENTS.md` contains persistent project rules.
+
+## Local environment and secrets
+
+When backend implementation begins:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Add your Gemini Developer API key to `.env` on your own computer. **Never paste a real key into chat, commit it, or put it in frontend code.** `.env` is ignored by Git. The frontend must call the backend; it must never call Gemini directly with a secret key.
+
+## Git phase workflow
+
+- `main` is the stable branch.
+- Implement a phase on a short-lived branch, e.g. `phase/01-foundation`.
+- Keep commits small and meaningful; use Conventional Commit messages.
+- Run relevant tests and inspect `git diff` before each commit.
+- Merge/push a phase only after its acceptance criteria pass.
+- Never commit `.env`, API keys, uploaded files, generated PDFs, local databases, or user documents.
+
+See [`docs/GIT_WORKFLOW.md`](docs/GIT_WORKFLOW.md), [`docs/DEVELOPMENT_PHASES.md`](docs/DEVELOPMENT_PHASES.md), and the gated [`docs/PHASE_1_PROMPT.md`](docs/PHASE_1_PROMPT.md).
+
+## Security and privacy
+
+This is initially a single-user/private MVP, not a public multi-tenant service. Before exposing it to the internet, implement authentication, upload limits, file-type validation, rate limits, secure download access, cleanup/retention rules, and a privacy notice. Do not rely on an obscure URL as authentication.
+
+## Status
+
+- [x] Product brief and engineering constraints
+- [x] Architecture decisions for the first MVP
+- [x] Antigravity rules and reusable skills
+- [x] Git repository initialized
+- [ ] Phase 1: runnable FastAPI + React foundation
+- [ ] Phase 2: upload, extraction, and document preview
+- [ ] Phase 3: Gemini edit planning and approval
+- [ ] Phase 4: deterministic editing and revision history
+- [ ] Phase 5: QA, PDF/DOCX export, and mobile polish
+- [ ] Phase 6: deployment feasibility and release
