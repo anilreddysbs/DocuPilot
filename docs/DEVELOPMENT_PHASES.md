@@ -84,6 +84,7 @@ Scope:
 
 Acceptance:
 - [x] Preview updates after edit, original stays untouched, undo and reload persistence work, mobile tabs and diff view work accurately (`3 passed` Vitest + `vite build`).
+- Committed & pushed to `main` (`eab190c43b6aec39ecdc19c3f88f8b97057e4c4c`).
 
 ## Phase 7 — Export, mobile PWA and user experience
 
@@ -93,7 +94,7 @@ Scope:
 - Recent documents, rename/delete/clear all data, storage usage info, and privacy notice.
 
 Acceptance:
-- Exported DOCX/PDF files open validly, PWA manifest/offline shell work, mobile UX and data deletion work.
+- [x] Exported DOCX/PDF files open validly, PWA manifest/service worker/offline shell work, mobile UX and data deletion work (`21 passed` pytest, `4 passed` Vitest, `vite build`).
 
 ## Phase 8 — Security, testing and release hardening
 

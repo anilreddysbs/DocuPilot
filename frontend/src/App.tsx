@@ -1,5 +1,14 @@
 import { useCallback, useEffect, useState } from "react";
-import { FileText, LayoutDashboard, LogOut, Moon, PanelLeft, Sun } from "lucide-react";
+import {
+  DownloadCloud,
+  FileText,
+  LayoutDashboard,
+  LogOut,
+  Moon,
+  PanelLeft,
+  Sun,
+  WifiOff,
+} from "lucide-react";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Button } from "./components/ui";
 import { DashboardPage } from "./pages/DashboardPage";
@@ -7,7 +16,9 @@ import { LoginPage } from "./pages/LoginPage";
 import { WorkspacePage } from "./pages/WorkspacePage";
 import { ApiClientError, apiClient } from "./services/api";
 import {
+  clearAllDocumentRecords,
   deleteDocumentRecord,
+  estimateStorageUsage,
   listDocumentRecords,
   saveDocumentRecord,
 } from "./services/storage";
@@ -16,6 +27,11 @@ import type { StoredDocumentRecord } from "./types/document";
 
 type ActiveTab = "dashboard" | "workspace";
 
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
+}
+
 export function AppContent() {
   const [darkMode, setDarkMode] = useState(false);
   const [activeTab, setActiveTab] = useState<ActiveTab>("dashboard");
@@ -23,12 +39,17 @@ export function AppContent() {
   const [authSubmitting, setAuthSubmitting] = useState(false);
   const [globalError, setGlobalError] = useState<string | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [isOnline, setIsOnline] = useState(() =>
+    typeof navigator !== "undefined" ? navigator.onLine : true
+  );
+  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
 
   const [health, setHealth] = useState<HealthStatus | null>(null);
   const [config, setConfig] = useState<PublicConfig | null>(null);
   const [session, setSession] = useState<SessionStatus | null>(null);
 
   const [documents, setDocuments] = useState<StoredDocumentRecord[]>([]);
+  const [storageUsageBytes, setStorageUsageBytes] = useState<number | null>(null);
   const [activeDocumentId, setActiveDocumentId] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
@@ -38,30 +59,54 @@ export function AppContent() {
     document.documentElement.classList.toggle("dark", darkMode);
   }, [darkMode]);
 
+  useEffect(() => {
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    const onBeforeInstall = (event: Event) => {
+      event.preventDefault();
+      setInstallPrompt(event as BeforeInstallPromptEvent);
+    };
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+    window.addEventListener("beforeinstallprompt", onBeforeInstall);
+    return () => {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+      window.removeEventListener("beforeinstallprompt", onBeforeInstall);
+    };
+  }, []);
+
+  const refreshStorageStats = useCallback(async () => {
+    const est = await estimateStorageUsage().catch(() => null);
+    setStorageUsageBytes(est ? est.usedBytes : null);
+  }, []);
+
   const loadBootstrap = useCallback(async () => {
     setLoading(true);
     setGlobalError(null);
     try {
-      const [healthRes, configRes, sessionRes, storedDocs] = await Promise.all([
-        apiClient.getHealth(),
-        apiClient.getConfig(),
-        apiClient.getSession(),
-        listDocumentRecords().catch(() => []),
-      ]);
-      setHealth(healthRes);
-      setConfig(configRes);
-      setSession(sessionRes);
+      const storedDocs = await listDocumentRecords().catch(() => []);
       setDocuments(storedDocs);
       if (storedDocs.length > 0) {
         setActiveDocumentId((prev) => prev ?? storedDocs[0].documentId);
       }
+      await refreshStorageStats();
+
+      const [healthRes, configRes, sessionRes] = await Promise.all([
+        apiClient.getHealth(),
+        apiClient.getConfig(),
+        apiClient.getSession(),
+      ]);
+      setHealth(healthRes);
+      setConfig(configRes);
+      setSession(sessionRes);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Failed to connect to backend.";
       setGlobalError(msg);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [refreshStorageStats]);
 
   useEffect(() => {
     void loadBootstrap();
@@ -124,6 +169,7 @@ export function AppContent() {
       await saveDocumentRecord(record);
       const updatedList = await listDocumentRecords();
       setDocuments(updatedList);
+      await refreshStorageStats();
       setActiveDocumentId(record.documentId);
       setActiveTab("workspace");
     } catch (err) {
@@ -134,20 +180,49 @@ export function AppContent() {
     }
   };
 
+  const handleRenameDocument = async (documentId: string, newName: string) => {
+    const existing = documents.find((d) => d.documentId === documentId);
+    if (!existing) return;
+    const ext = existing.format === "pdf" ? ".pdf" : ".docx";
+    const normalizedName = newName.toLowerCase().endsWith(ext) ? newName : `${newName}${ext}`;
+    await saveDocumentRecord({
+      ...existing,
+      name: normalizedName,
+      updatedAt: new Date().toISOString(),
+    });
+    setDocuments(await listDocumentRecords());
+  };
+
   const handleDeleteDocument = async (documentId: string) => {
     await deleteDocumentRecord(documentId);
     const updatedList = await listDocumentRecords();
     setDocuments(updatedList);
+    await refreshStorageStats();
     if (activeDocumentId === documentId) {
       setActiveDocumentId(updatedList[0]?.documentId ?? null);
     }
+  };
+
+  const handleClearAllData = async () => {
+    await clearAllDocumentRecords();
+    setDocuments([]);
+    setActiveDocumentId(null);
+    await refreshStorageStats();
   };
 
   const handleUpdateDocument = async (updated: StoredDocumentRecord) => {
     await saveDocumentRecord(updated);
     const updatedList = await listDocumentRecords();
     setDocuments(updatedList);
+    await refreshStorageStats();
     setActiveDocumentId(updated.documentId);
+  };
+
+  const handleInstallPwa = async () => {
+    if (!installPrompt) return;
+    await installPrompt.prompt();
+    await installPrompt.userChoice;
+    setInstallPrompt(null);
   };
 
   const activeDocument =
@@ -164,7 +239,7 @@ export function AppContent() {
     );
   }
 
-  if (globalError && !session?.authenticated) {
+  if (globalError && !session?.authenticated && isOnline) {
     return (
       <div className="flex min-h-screen items-center justify-center p-6">
         <div className="max-w-md space-y-4 rounded-2xl border border-rose-200 bg-white p-6 shadow-sm dark:border-rose-900 dark:bg-slate-900">
@@ -176,7 +251,7 @@ export function AppContent() {
     );
   }
 
-  if (!session?.authenticated) {
+  if (!session?.authenticated && isOnline) {
     return (
       <LoginPage
         config={config}
@@ -215,7 +290,17 @@ export function AppContent() {
             </Button>
           </nav>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
+            {installPrompt && (
+              <Button
+                variant="secondary"
+                onClick={() => void handleInstallPwa()}
+                className="min-h-[38px] px-3 py-1.5 text-xs"
+              >
+                <DownloadCloud className="h-4 w-4" aria-hidden="true" />
+                <span className="hidden sm:inline">Install App</span>
+              </Button>
+            )}
             <Button
               variant="ghost"
               aria-label={darkMode ? "Switch to light mode" : "Switch to dark mode"}
@@ -227,16 +312,31 @@ export function AppContent() {
                 <Moon className="h-4 w-4" aria-hidden="true" />
               )}
             </Button>
-            <Button variant="ghost" aria-label="Sign out" onClick={() => void handleLogout()}>
-              <LogOut className="h-4 w-4" aria-hidden="true" />
-              <span className="hidden sm:inline">Sign Out</span>
-            </Button>
+            {session?.authenticated && (
+              <Button variant="ghost" aria-label="Sign out" onClick={() => void handleLogout()}>
+                <LogOut className="h-4 w-4" aria-hidden="true" />
+                <span className="hidden sm:inline">Sign Out</span>
+              </Button>
+            )}
           </div>
         </div>
       </header>
 
       <main className="mx-auto max-w-6xl px-4 pb-24 pt-6 sm:pb-10">
-        {globalError && (
+        {!isOnline && (
+          <div
+            role="status"
+            className="mb-4 flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/60 dark:text-amber-200"
+          >
+            <WifiOff className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>
+              Offline mode: cached shell and local IndexedDB documents remain viewable. AI planning,
+              uploads, and server conversions require an internet connection.
+            </span>
+          </div>
+        )}
+
+        {globalError && isOnline && (
           <div
             role="alert"
             className="mb-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700"
@@ -250,6 +350,7 @@ export function AppContent() {
             health={health}
             config={config}
             documents={documents}
+            storageUsageBytes={storageUsageBytes}
             uploading={uploading}
             uploadProgress={uploadProgress}
             uploadError={uploadError}
@@ -258,7 +359,9 @@ export function AppContent() {
               setActiveDocumentId(id);
               setActiveTab("workspace");
             }}
+            onRenameDocument={handleRenameDocument}
             onDeleteDocument={handleDeleteDocument}
+            onClearAllData={handleClearAllData}
           />
         ) : (
           <WorkspacePage

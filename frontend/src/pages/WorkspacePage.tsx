@@ -191,18 +191,21 @@ export function WorkspacePage({
     });
   };
 
-  const handleExport = async (targetFormat: DocumentFormat) => {
+  const handleExport = async (targetFormat: DocumentFormat, exportOriginal = false) => {
     setExportingFormat(targetFormat);
     setActionError(null);
     setActionMessage(null);
     try {
-      let downloadBlob = activeBlob;
+      const sourceBlob = exportOriginal
+        ? originalRevision?.blob ?? activeDocument.originalBlob
+        : activeBlob;
+      let downloadBlob = sourceBlob;
       let downloadName = activeDocument.name;
       let warningText = "";
 
       if (targetFormat !== activeDocument.format) {
         const converted = await apiClient.convertDocument(
-          activeBlob,
+          sourceBlob,
           activeDocument.name,
           targetFormat
         );
@@ -214,7 +217,7 @@ export function WorkspacePage({
       } else {
         const stem = activeDocument.name.replace(/\.[^.]+$/, "");
         const suffix =
-          activeRevision && activeRevision.revisionNumber > 0
+          !exportOriginal && activeRevision && activeRevision.revisionNumber > 0
             ? `_rev${activeRevision.revisionNumber}`
             : "_original";
         downloadName = `${stem}${suffix}.${targetFormat}`;
@@ -267,6 +270,15 @@ export function WorkspacePage({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={() => void handleExport(activeDocument.format, true)}
+            className="min-h-[40px] px-3 py-1.5 text-xs"
+          >
+            <Download className="h-3.5 w-3.5" aria-hidden="true" />
+            Original
+          </Button>
           <Button
             type="button"
             variant="secondary"

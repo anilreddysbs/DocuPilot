@@ -88,6 +88,14 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             candidate = (frontend_dist / full_path).resolve()
             dist_root = frontend_dist.resolve()
             if full_path and candidate.is_file() and candidate.is_relative_to(dist_root):
+                if full_path == "manifest.webmanifest":
+                    return FileResponse(candidate, media_type="application/manifest+json")
+                if full_path == "sw.js":
+                    return FileResponse(
+                        candidate,
+                        media_type="application/javascript",
+                        headers={"Cache-Control": "no-cache"},
+                    )
                 return FileResponse(candidate)
             return FileResponse(frontend_dist / "index.html")
 
