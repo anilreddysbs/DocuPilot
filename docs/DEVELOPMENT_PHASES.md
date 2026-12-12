@@ -74,6 +74,7 @@ Scope:
 
 Acceptance:
 - [x] Automated tests cover safe/overflowing PDF replacements, output integrity, LibreOffice DOCX-to-PDF, `pdf2docx` PDF-to-DOCX, and temporary file cleanup (`21 passed` pytest).
+- Committed & pushed to `main` (`e8002d0538624407ca6991546dda7a55928b9b88`).
 
 ## Phase 6 — Document workspace, live preview and versioning
 
@@ -82,7 +83,7 @@ Scope:
 - Live revision creation, IndexedDB persistence, re-rendered preview, undo/restore/compare/delete revisions, and diff visualization.
 
 Acceptance:
-- Preview updates after edit, original stays untouched, undo and reload persistence work, mobile tabs and diff view work accurately.
+- [x] Preview updates after edit, original stays untouched, undo and reload persistence work, mobile tabs and diff view work accurately (`3 passed` Vitest + `vite build`).
 
 ## Phase 7 — Export, mobile PWA and user experience
 

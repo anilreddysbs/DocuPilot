@@ -1,3 +1,5 @@
+import type { DiffChangeItem, QAReport } from "./execution";
+
 export type DocumentFormat = "docx" | "pdf";
 
 export type BlockKind =
@@ -75,9 +77,12 @@ export interface RevisionRecord {
   prompt: string;
   operationsSummary: string[];
   blob: Blob;
+  sha256?: string;
   analysis?: DocumentAnalysis;
   qaPassed?: boolean;
   qaSummary?: string;
+  qaReport?: QAReport;
+  diffItems?: DiffChangeItem[];
   warnings?: string[];
 }
 

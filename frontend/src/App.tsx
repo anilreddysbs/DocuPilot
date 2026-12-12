@@ -143,6 +143,13 @@ export function AppContent() {
     }
   };
 
+  const handleUpdateDocument = async (updated: StoredDocumentRecord) => {
+    await saveDocumentRecord(updated);
+    const updatedList = await listDocumentRecords();
+    setDocuments(updatedList);
+    setActiveDocumentId(updated.documentId);
+  };
+
   const activeDocument =
     documents.find((doc) => doc.documentId === activeDocumentId) ?? documents[0] ?? null;
 
@@ -261,6 +268,7 @@ export function AppContent() {
             uploadProgress={uploadProgress}
             uploadError={uploadError}
             onUploadFile={handleUploadFile}
+            onUpdateDocument={handleUpdateDocument}
           />
         )}
       </main>

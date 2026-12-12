@@ -1,6 +1,16 @@
 import type { ApiErrorPayload, HealthStatus, PublicConfig, SessionStatus } from "../types/api";
-import type { DocumentAnalysis } from "../types/document";
+import type { DocumentAnalysis, DocumentFormat } from "../types/document";
+import type { ConvertResponse, EditExecutionResponse } from "../types/execution";
 import type { EditPlan } from "../types/plan";
+
+export function base64ToBlob(base64: string, mimeType: string): Blob {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new Blob([bytes], { type: mimeType });
+}
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, "") ?? "";
 
@@ -101,4 +111,57 @@ export const apiClient = {
       method: "POST",
       body: JSON.stringify({ prompt, analysis }),
     }),
+  applyApprovedEdits: async (
+    file: Blob,
+    filename: string,
+    plan: EditPlan,
+    approvedOperationIds: string[]
+  ): Promise<EditExecutionResponse> => {
+    const formData = new FormData();
+    formData.append("file", file, filename);
+    formData.append("plan_json", JSON.stringify(plan));
+    formData.append("approved_operation_ids_json", JSON.stringify(approvedOperationIds));
+
+    const response = await fetch(`${API_BASE_URL}/api/edits/apply`, {
+      method: "POST",
+      credentials: "include",
+      body: formData,
+    });
+    if (!response.ok) {
+      let message = `Edit execution failed (${response.status})`;
+      try {
+        const parsed = (await response.json()) as ApiErrorPayload;
+        if (parsed.detail) message = parsed.detail;
+      } catch {
+        // Ignore parse error
+      }
+      throw new ApiClientError(message, response.status);
+    }
+    return (await response.json()) as EditExecutionResponse;
+  },
+  convertDocument: async (
+    file: Blob,
+    filename: string,
+    targetFormat: DocumentFormat
+  ): Promise<ConvertResponse> => {
+    const formData = new FormData();
+    formData.append("file", file, filename);
+    formData.append("target_format", targetFormat);
+    const response = await fetch(`${API_BASE_URL}/api/exports/convert`, {
+      method: "POST",
+      credentials: "include",
+      body: formData,
+    });
+    if (!response.ok) {
+      let message = `Export conversion failed (${response.status})`;
+      try {
+        const parsed = (await response.json()) as ApiErrorPayload;
+        if (parsed.detail) message = parsed.detail;
+      } catch {
+        // Ignore
+      }
+      throw new ApiClientError(message, response.status);
+    }
+    return (await response.json()) as ConvertResponse;
+  },
 };
