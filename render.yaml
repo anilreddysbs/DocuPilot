@@ -13,7 +13,7 @@ services:
       - key: FRONTEND_ORIGIN
         value: ""
       - key: GEMINI_MODEL
-        value: gemini-4-hydrogen
+        value: gemini-3.8-flash
       - key: GEMINI_TIMEOUT_SECONDS
         value: "45"
       - key: MAX_UPLOAD_MB

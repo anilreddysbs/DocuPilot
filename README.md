@@ -4,7 +4,7 @@
 
 DocuPilot is a mobile-first web application. A user uploads a document, describes the requested changes in natural language, reviews a structured edit plan, approves the changes, previews the resulting document, and downloads the revised file.
 
-> Current repository status: **Foundation only.** The application features have not been implemented yet. This repository contains the product blueprint, engineering guardrails, Antigravity workspace instructions, and the initial folder structure.
+> Current repository status: **MVP Implemented (Phases 0–9 ready for Render Free deployment).** The backend FastAPI agents/services, React PWA frontend, automated test suite, CI workflow, Dockerfile, and `render.yaml` Blueprint are implemented. Live Render deployment requires connecting your GitHub repo and setting `APP_ACCESS_PASSWORD` + `GEMINI_API_KEY` in Render.
 
 ## Product principles
 
@@ -16,23 +16,22 @@ DocuPilot is a mobile-first web application. A user uploads a document, describe
 6. Be mobile-first and installable as a Progressive Web App (PWA).
 7. Minimize cost and data exposure. Use the Gemini Developer API only for the text needed for a requested operation; never expose API keys in the browser.
 
-## Planned stack
+## Implemented stack
 
-| Area | Initial choice |
+| Area | Implemented choice |
 |---|---|
 | Frontend | React + Vite + TypeScript |
-| UI styling | Tailwind CSS |
-| Mobile experience | Responsive PWA |
-| PDF preview | PDF.js |
-| Backend | FastAPI |
-| AI | Gemini Developer API via the official Google Gen AI Python SDK |
-| Agent orchestration | Start with an explicit Python workflow; introduce LangGraph only when stateful branching/retries justify it |
-| DOCX operations | python-docx, with explicit limitations and regression tests |
-| PDF extraction/operations | PyMuPDF |
+| UI styling | Tailwind CSS + Lucide React |
+| Mobile experience | Responsive PWA (`manifest.webmanifest` + `sw.js`) |
+| Document previews | PDF.js (PDF) + `docx-preview` (DOCX) |
+| Backend | FastAPI + Uvicorn + Pydantic |
+| AI | Gemini Developer API via `google-genai` (`gemini-3.8-flash` default, configurable via `GEMINI_MODEL`) |
+| Agent orchestration | Modular Python agents (`reader`, `planner`, `editor`, `formatter`, `qa`, `exporter`) with typed workflow state |
+| DOCX operations | `python-docx` with run-preserving editing, formatting, tables, headers/footers, and QA tests |
+| PDF extraction/operations | PyMuPDF (extraction, bounding-box-checked replacement, page ops) + `pdf2docx` (searchable PDF-to-DOCX) |
 | DOCX-to-PDF conversion | LibreOffice headless |
-| Persistence | SQLite for the first single-user MVP; isolate persistence behind a repository/service interface |
-| Local file storage | Non-public local data directory; never commit uploaded documents |
-| Deployment target | A no-card/no-billing-required free host, verified again at deployment time |
+| Persistence | Browser IndexedDB for documents/revisions; stateless backend using temporary directories |
+| Deployment target | Render Free Web Service (`Dockerfile` + `render.yaml`, no credit card required) |
 
 Do not add Redis, Celery, PostgreSQL, object storage, paid APIs, or a second orchestration framework until a concrete requirement needs it.
 
@@ -41,11 +40,14 @@ Do not add Redis, Celery, PostgreSQL, object storage, paid APIs, or a second orc
 ```text
 DocuPilot/
 ├── .agents/skills/       # Antigravity workspace skills committed to Git
-├── backend/              # FastAPI application (implementation starts in Phase 1)
-├── frontend/             # React PWA (implementation starts in Phase 1)
-├── docs/                 # Product, architecture, phase, and Git documentation
+├── .github/workflows/    # GitHub Actions CI checks
+├── backend/              # FastAPI API, multi-agent workflow, document processors, and pytest suite
+├── frontend/             # React + TypeScript PWA, IndexedDB persistence, and Vitest suite
+├── docs/                 # Product, architecture, phase, local setup, decisions, and Git documentation
 ├── scripts/              # Local setup and validation helpers
 ├── AGENTS.md             # Always-on project instructions for Antigravity
+├── Dockerfile            # Multi-stage build (React static bundle + Python + LibreOffice)
+├── render.yaml           # Render Free Web Service Blueprint
 ├── .env.example          # Safe environment variable template; no secrets
 └── README.md
 ```
@@ -81,13 +83,15 @@ Antigravity discovers project skills in `.agents/skills/<skill-folder>/SKILL.md`
 
 ## Local environment and secrets
 
-When backend implementation begins:
+Copy the placeholder template before running locally:
 
 ```powershell
 Copy-Item .env.example .env
 ```
 
-Add your Gemini Developer API key to `.env` on your own computer. **Never paste a real key into chat, commit it, or put it in frontend code.** `.env` is ignored by Git. The frontend must call the backend; it must never call Gemini directly with a secret key.
+Add your Gemini Developer API key and local access password to `.env` on your own computer. **Never paste a real key into chat, commit it, or put it in frontend code.** `.env` is ignored by Git. The frontend calls the FastAPI backend; it never calls Gemini directly with a secret key.
+
+See [`docs/LOCAL_SETUP.md`](docs/LOCAL_SETUP.md) for backend and frontend startup/test commands.
 
 ## Git phase workflow
 

@@ -41,7 +41,7 @@ class Settings(BaseSettings):
     login_rate_limit_window_seconds: int = Field(default=60, ge=10, le=3600)
 
     gemini_api_key: str = Field(default="", alias="GEMINI_API_KEY")
-    gemini_model: str = Field(default="gemini-4-hydrogen", alias="GEMINI_MODEL")
+    gemini_model: str = Field(default="gemini-3.8-flash", alias="GEMINI_MODEL")
     gemini_timeout_seconds: int = Field(default=45, ge=5, le=180, alias="GEMINI_TIMEOUT_SECONDS")
 
     docupilot_temp_dir: Path = Field(default=DEFAULT_TEMP_DIR, alias="DOCPILOT_TEMP_DIR")
