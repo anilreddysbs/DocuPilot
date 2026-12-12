@@ -39,6 +39,7 @@ Acceptance:
 - [x] DOCX and searchable PDF upload and preview work (`11 passed` backend pytest + `docx-preview` & `pdfjs-dist` frontend).
 - [x] Scanned PDF is explicitly detected; invalid files are rejected.
 - [x] Page count is accurate; browser refresh preserves uploaded documents via IndexedDB.
+- Committed & pushed to `main` (`26297dc9f846024bddf4b807d554c7e8fa94e6cf`).
 
 ## Phase 3 — Gemini integration and AI planning
 
@@ -49,8 +50,8 @@ Scope:
 - Multi-instruction support with duplicate/conflict detection.
 
 Acceptance:
-- Missing API key yields clear warning/error; tests mock Gemini responses.
-- Invalid model outputs are safely rejected; approval is required before editing.
+- [x] Missing API key yields clear warning/error; tests mock Gemini responses (`15 passed` pytest + `2 passed` Vitest).
+- [x] Invalid model outputs are safely rejected; approval is required before editing.
 
 ## Phase 4 — DOCX editing engine
 

@@ -1,11 +1,15 @@
+import { useState } from "react";
 import { Eye, FileText } from "lucide-react";
 import { DocumentAnalysisPanel } from "../components/DocumentAnalysisPanel";
 import { DocxPreview } from "../components/DocxPreview";
 import { FileDropzone } from "../components/FileDropzone";
 import { PdfPreview } from "../components/PdfPreview";
+import { PromptPlanner } from "../components/PromptPlanner";
 import { Badge, Card } from "../components/ui";
+import { apiClient } from "../services/api";
 import type { PublicConfig } from "../types/api";
 import type { StoredDocumentRecord } from "../types/document";
+import type { EditPlan } from "../types/plan";
 
 interface WorkspacePageProps {
   config: PublicConfig | null;
@@ -24,6 +28,10 @@ export function WorkspacePage({
   uploadError,
   onUploadFile,
 }: WorkspacePageProps) {
+  const [planning, setPlanning] = useState(false);
+  const [planError, setPlanError] = useState<string | null>(null);
+  const [plan, setPlan] = useState<EditPlan | null>(null);
+
   if (!activeDocument) {
     return (
       <div className="space-y-6">
@@ -53,6 +61,19 @@ export function WorkspacePage({
 
   const previewBlob = activeRevision?.blob ?? activeDocument.originalBlob;
 
+  const handleGeneratePlan = async (prompt: string) => {
+    setPlanning(true);
+    setPlanError(null);
+    try {
+      const nextPlan = await apiClient.generatePlan(prompt, activeDocument.analysis);
+      setPlan(nextPlan);
+    } catch (err) {
+      setPlanError(err instanceof Error ? err.message : "Failed to generate edit plan.");
+    } finally {
+      setPlanning(false);
+    }
+  };
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -77,13 +98,15 @@ export function WorkspacePage({
         <div className="space-y-4 lg:col-span-5">
           <DocumentAnalysisPanel analysis={activeDocument.analysis} />
 
-          <Card className="space-y-2">
-            <h3 className="text-sm font-semibold">AI Edit Planner (Phase 3)</h3>
-            <p className="text-xs text-slate-600 dark:text-slate-400">
-              Natural-language edit instructions and structured plan approval will appear here
-              next.
-            </p>
-          </Card>
+          <PromptPlanner
+            analysis={activeDocument.analysis}
+            geminiConfigured={Boolean(config?.gemini_configured)}
+            planning={planning}
+            planError={planError}
+            plan={plan}
+            onGeneratePlan={handleGeneratePlan}
+            onRejectPlan={() => setPlan(null)}
+          />
         </div>
 
         <Card className="space-y-3 lg:col-span-7">

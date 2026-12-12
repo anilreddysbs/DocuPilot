@@ -1,5 +1,6 @@
 import type { ApiErrorPayload, HealthStatus, PublicConfig, SessionStatus } from "../types/api";
 import type { DocumentAnalysis } from "../types/document";
+import type { EditPlan } from "../types/plan";
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, "") ?? "";
 
@@ -94,5 +95,10 @@ export const apiClient = {
       };
 
       xhr.send(formData);
+    }),
+  generatePlan: (prompt: string, analysis: DocumentAnalysis) =>
+    requestJson<EditPlan>("/api/plans/generate", {
+      method: "POST",
+      body: JSON.stringify({ prompt, analysis }),
     }),
 };
