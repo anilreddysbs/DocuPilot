@@ -95,6 +95,7 @@ Scope:
 
 Acceptance:
 - [x] Exported DOCX/PDF files open validly, PWA manifest/service worker/offline shell work, mobile UX and data deletion work (`21 passed` pytest, `4 passed` Vitest, `vite build`).
+- Committed & pushed to `main` (`356abd27ea6162cc8ed7d7a307a6b7990e57321a`).
 
 ## Phase 8 — Security, testing and release hardening
 
@@ -104,7 +105,7 @@ Scope:
 - Complete GitHub Actions CI pipeline.
 
 Acceptance:
-- All tests, linters, type checks, security checks, and production builds pass without skipped/disabled failing tests.
+- [x] All tests, linters, type checks, security checks, and production builds pass without skipped/disabled failing tests (`23 passed` pytest, `4 passed` Vitest, `ruff`, `eslint`, `vite build`, bundle secret scan).
 
 ## Phase 9 — Deployment to Render Free
 

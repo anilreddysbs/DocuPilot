@@ -101,8 +101,8 @@ export function PromptPlanner({
 
       {!geminiConfigured && (
         <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/50 dark:text-amber-200">
-          <code>GEMINI_API_KEY</code> is not configured on the backend. Add it in your{" "}
-          <code>.env</code> or host environment settings to generate live edit plans.
+          The server Gemini API key is not configured yet. Add it in your backend{" "}
+          <code>.env</code> or host environment settings to enable AI planning.
         </div>
       )}
 

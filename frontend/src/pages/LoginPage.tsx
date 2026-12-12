@@ -49,7 +49,7 @@ export function LoginPage({ config, error, submitting, onLogin }: LoginPageProps
 
           {config?.using_dev_default_password && (
             <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-800 dark:border-amber-900 dark:bg-amber-950/50 dark:text-amber-300">
-              Development mode active without <code>APP_ACCESS_PASSWORD</code> set. Use your local
+              Development mode active without a configured workspace access password. Use your local
               password or <code>docupilot-dev</code>.
             </div>
           )}

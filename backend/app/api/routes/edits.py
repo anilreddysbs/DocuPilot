@@ -92,7 +92,7 @@ def _execute_docx_sync(
             o.message for o in ordered_outcomes if o.status == "failed"
         ]
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Edit verification failed; revision rejected. " + "; ".join(err_list),
         )
 
@@ -143,7 +143,7 @@ def _execute_pdf_sync(
             o.message for o in outcomes if o.status == "failed"
         ]
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="PDF edit verification failed; revision rejected. " + "; ".join(err_list),
         )
 

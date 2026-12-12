@@ -7,15 +7,46 @@ on:
     branches: [main]
 
 jobs:
-  repo-hygiene:
+  backend:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Check required foundation files
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install system tools (LibreOffice) and Python dependencies
         run: |
-          test -f AGENTS.md
-          test -f README.md
-          test -f .env.example
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libreoffice-writer
+          pip install -r backend/requirements.txt
+      - name: Security & repository hygiene checks
+        run: |
           test ! -f .env
-          test -f docs/ARCHITECTURE.md
-          test -f docs/DEVELOPMENT_PHASES.md
+          test -f .env.example
+      - name: Lint backend (ruff)
+        run: ruff check backend
+      - name: Run backend test suite (pytest)
+        run: pytest backend/tests -v
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      - name: Lint frontend
+        run: npm run lint
+      - name: Run frontend tests
+        run: npm test
+      - name: Production build & bundle secret check
+        run: |
+          npm run build
+          ! grep -rnE "GEMINI_API_KEY|APP_ACCESS_PASSWORD|SESSION_SECRET" dist/

@@ -57,6 +57,27 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
             allow_headers=["Content-Type", "Authorization"],
         )
 
+    @application.middleware("http")
+    async def origin_and_security_headers_middleware(request: Request, call_next):
+        if request.method in {"POST", "PUT", "DELETE", "PATCH"}:
+            origin = request.headers.get("origin")
+            if origin:
+                host = request.headers.get("host", "")
+                same_origin = host and origin in {f"http://{host}", f"https://{host}"}
+                if not same_origin and origin not in settings.allowed_origins:
+                    return JSONResponse(
+                        status_code=403,
+                        content={
+                            "detail": "Cross-origin state-changing request blocked.",
+                            "code": "csrf_origin_blocked",
+                        },
+                    )
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        return response
+
     # Primary /api routes plus /api/v1 compatibility prefix
     for prefix in ("/api", "/api/v1"):
         application.include_router(health.router, prefix=prefix)
