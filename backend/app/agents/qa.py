@@ -311,7 +311,11 @@ class DocumentQAAgent:
             )
             if fmt == "pdf" and op.target_block_id:
                 source_target = next(
-                    (block for block in orig_analysis.blocks if block.block_id == op.target_block_id),
+                    (
+                        block
+                        for block in orig_analysis.blocks
+                        if block.block_id == op.target_block_id
+                    ),
                     None,
                 )
                 if source_target and source_target.bbox and source_target.page_number:
