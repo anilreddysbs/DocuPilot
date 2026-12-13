@@ -77,6 +77,7 @@ def test_docx_multi_run_table_header_footer_formatting_and_code_protection():
         plan_id="plan-1",
         document_id="doc-1",
         document_format="docx",
+        source_sha256=hashlib.sha256(orig_bytes).hexdigest(),
         summary="Update college name, fix spelling, update table cell, bold headings, set margins",
         operations=[
             EditOperation(
@@ -196,6 +197,7 @@ def test_apply_edits_requires_at_least_one_approved_operation():
         plan_id="plan-empty",
         document_id="doc-1",
         document_format="docx",
+        source_sha256=hashlib.sha256(orig_bytes).hexdigest(),
         summary="Test",
         operations=[
             EditOperation(
