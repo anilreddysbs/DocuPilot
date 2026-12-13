@@ -11,6 +11,39 @@ from app.schemas.execution import DiffChangeItem, OperationOutcome, QAReport
 from app.schemas.plan import EditOperation
 
 
+def _blocks_in_operation_scope(
+    analysis: DocumentAnalysis, operation: EditOperation
+) -> list:
+    """Return extracted blocks that the operation was allowed to change."""
+    blocks = analysis.blocks
+    if operation.target_block_id and analysis.format == "docx":
+        blocks = [b for b in blocks if b.block_id == operation.target_block_id]
+    elif operation.table_index is not None:
+        expected_id = (
+            f"doc-t-{operation.table_index}-r-{operation.row_index}-c-{operation.col_index}"
+        )
+        blocks = [b for b in blocks if b.block_id == expected_id]
+    else:
+        if operation.page_number is not None:
+            blocks = [b for b in blocks if b.page_number == operation.page_number]
+        if operation.target_scope == "headings":
+            blocks = [b for b in blocks if b.kind == "heading"]
+        elif operation.target_scope == "tables":
+            blocks = [b for b in blocks if b.kind == "table_cell"]
+        elif operation.target_scope == "headers":
+            blocks = [b for b in blocks if b.kind == "header"]
+        elif operation.target_scope == "footers":
+            blocks = [b for b in blocks if b.kind == "footer"]
+        elif operation.target_scope == "body":
+            blocks = [
+                b for b in blocks
+                if b.kind in {"paragraph", "heading", "pdf_block"}
+            ]
+    if operation.protect_code_and_outputs:
+        blocks = [b for b in blocks if not b.is_protected]
+    return blocks
+
+
 class DocumentQAAgent:
     """Validates edited output by reopening it and comparing against the original."""
 
@@ -97,24 +130,46 @@ class DocumentQAAgent:
                 f"Verified {len(orig_protected)} protected block(s) stayed unchanged."
             )
 
-        # Verify applied new_text actually appears in reopened output
+        # Verify text edits in their intended target/scope, not just somewhere in the file.
         rev_full_text = "\n".join(b.text for b in rev_analysis.blocks)
         outcome_map = {o.operation_id: o for o in outcomes}
         for op in approved_operations:
             outcome = outcome_map.get(op.operation_id)
-            if outcome and outcome.status == "applied" and op.new_text:
-                if op.operation_type in {
-                    "replace_text",
-                    "rewrite_paragraph",
-                    "fix_grammar_spelling",
-                    "edit_table_cell",
-                    "edit_header_footer",
-                }:
-                    if op.new_text not in rev_full_text:
-                        errors.append(
-                            f"Verification failed: expected text from '{op.operation_id}' "
-                            "was not found in reopened document."
-                        )
+            if not outcome or outcome.status != "applied":
+                continue
+            if op.operation_type not in {
+                "replace_text",
+                "rewrite_paragraph",
+                "fix_grammar_spelling",
+                "edit_table_cell",
+                "edit_header_footer",
+            }:
+                continue
+
+            before_blocks = _blocks_in_operation_scope(orig_analysis, op)
+            after_blocks = _blocks_in_operation_scope(rev_analysis, op)
+            before_text = "\n".join(block.text for block in before_blocks)
+            after_text = "\n".join(block.text for block in after_blocks)
+
+            if fmt == "docx" and op.target_block_id:
+                target_text = rev_by_id.get(op.target_block_id, "")
+                text_found = op.new_text is None or op.new_text in target_text
+            else:
+                text_found = op.new_text is None or op.new_text in rev_full_text
+
+            if op.new_text and not text_found:
+                errors.append(
+                    f"Verification failed: expected text from '{op.operation_id}' "
+                    "was not found in its target."
+                )
+            if op.old_text:
+                before_count = before_text.count(op.old_text)
+                after_count = after_text.count(op.old_text)
+                if before_count == 0 or after_count >= before_count:
+                    errors.append(
+                        f"Verification failed: original text for '{op.operation_id}' "
+                        "was not removed from the intended target."
+                    )
 
         # Unintended deletion heuristic
         if (
