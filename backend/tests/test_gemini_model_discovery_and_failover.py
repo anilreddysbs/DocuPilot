@@ -204,6 +204,8 @@ def test_discovery_excludes_model_without_generate_content_and_respects_fallback
     discovery = PaginatedMockDiscoveryClient(pages)
     registry = GeminiModelRegistry(settings=cfg, discovery_client=discovery)
     assert registry.get_candidate_model_ids() == ["gemini-3.6-flash", "gemini-3.1-flash-lite"]
+    now[0] += 61
+    assert registry.get_candidate_model_ids()[0] == "gemini-3.8-flash"
 
 
 def test_primary_503_bounded_retry_then_successful_fallback():
@@ -255,8 +257,10 @@ def test_primary_404_refreshes_cache_marks_unavailable_and_falls_back():
     assert "gemini-3.8-flash" not in registry.get_candidate_model_ids()
 
 
-def test_model_specific_429_falls_back_while_project_quota_429_stops():
+def test_model_specific_429_falls_back_while_project_quota_429_stops(monkeypatch):
     cfg = make_settings()
+    now = [100.0]
+    monkeypatch.setattr("app.services.gemini_model_registry.time.monotonic", lambda: now[0])
     discovery = PaginatedMockDiscoveryClient(default_mock_pages())
     registry = GeminiModelRegistry(settings=cfg, discovery_client=discovery)
 
