@@ -124,7 +124,11 @@ def _sanitize_provider_error(exc: Exception) -> str:
     """Return bounded provider diagnostics without leaking credentials or request content."""
     message = str(getattr(exc, "message", "") or str(exc))
     message = re.sub(r"AIza[0-9A-Za-z_-]{20,}", "[REDACTED_API_KEY]", message)
-    message = re.sub(r"(?i)(key|api_key|authorization)\s*[:=]\s*[^\s,;]+", r"\1=[REDACTED]", message)
+    message = re.sub(
+        r"(?i)(key|api_key|authorization)\s*[:=]\s*[^\s,;]+",
+        r"\1=[REDACTED]",
+        message,
+    )
     message = re.sub(r"(?i)bearer\s+[^\s,;]+", "Bearer [REDACTED]", message)
     return " ".join(message.split())[:600]
 
@@ -505,7 +509,8 @@ class InstructionPlannerAgent:
                     classified = classify_gemini_error(exc)
                     last_classified = classified
                     logger.warning(
-                        "Gemini planning request failed: model=%s category=%s http_status=%s provider_error=%s",
+                        "Gemini planning request failed: model=%s category=%s "
+                        "http_status=%s provider_error=%s",
                         model_id,
                         classified.category,
                         classified.http_status,
