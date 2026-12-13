@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import os
 import subprocess
+import sys
 import threading
 from pathlib import Path
 
@@ -125,11 +126,15 @@ def convert_pdf_to_docx_bytes(pdf_bytes: bytes, settings: Settings) -> tuple[byt
             docx_path = Path(workdir) / "output.docx"
             pdf_path.write_bytes(pdf_bytes)
 
-            converter = Converter(str(pdf_path))
+            # Run conversion in a child process: timing out a thread would leave
+            # the converter running and consuming the worker.
+            script = "from pdf2docx import Converter; import sys; c=Converter(sys.argv[1]); c.convert(sys.argv[2]); c.close()"
             try:
-                converter.convert(str(docx_path))
-            finally:
-                converter.close()
+                proc = subprocess.run([sys.executable, "-c", script, str(pdf_path), str(docx_path)], capture_output=True, text=True, timeout=settings.conversion_timeout_seconds, check=False)
+            except subprocess.TimeoutExpired as exc:
+                raise HTTPException(status_code=status.HTTP_504_GATEWAY_TIMEOUT, detail="PDF-to-DOCX conversion timed out.") from exc
+            if proc.returncode != 0:
+                raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="PDF-to-DOCX conversion failed. Verify that the PDF is readable and try again.")
 
             if not docx_path.is_file():
                 raise HTTPException(
@@ -138,6 +143,8 @@ def convert_pdf_to_docx_bytes(pdf_bytes: bytes, settings: Settings) -> tuple[byt
                 )
 
             out_bytes = docx_path.read_bytes()
+            if len(out_bytes) > settings.max_upload_bytes:
+                raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail="Converted DOCX exceeds the configured file-size limit.")
             # Verify generated DOCX opens cleanly
             Document(io.BytesIO(out_bytes))
 
