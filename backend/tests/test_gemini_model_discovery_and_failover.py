@@ -229,7 +229,6 @@ def test_primary_503_bounded_retry_then_successful_fallback():
     assert plan.execution_info.fallback_occurred is True
     assert plan.execution_info.attempts == 3
     assert "switched to another approved model" in (plan.execution_info.status_notice or "")
-    assert registry.get_candidate_model_ids() == ["gemini-3.6-flash", "gemini-3.1-flash-lite"]
 
 
 def test_primary_404_refreshes_cache_marks_unavailable_and_falls_back():
@@ -268,6 +267,7 @@ def test_model_specific_429_falls_back_while_project_quota_429_stops():
     agent = InstructionPlannerAgent(settings=cfg, client=model_429_client, registry=registry)
     plan = agent.create_plan("Replace college", sample_analysis())
     assert plan.model_used == "gemini-3.6-flash"
+    assert registry.get_candidate_model_ids() == ["gemini-3.6-flash", "gemini-3.1-flash-lite"]
 
     # Project-wide 429 -> stops immediately without fallback
     proj_429_client = ScriptedPlannerClient(
