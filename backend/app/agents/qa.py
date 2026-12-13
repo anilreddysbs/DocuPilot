@@ -309,6 +309,42 @@ class DocumentQAAgent:
             after_blocks = _blocks_in_operation_scope(
                 rev_analysis, op, ignore_page_number=page_operations_change_indices
             )
+            if fmt == "pdf" and op.target_block_id:
+                source_target = next(
+                    (block for block in orig_analysis.blocks if block.block_id == op.target_block_id),
+                    None,
+                )
+                if source_target and source_target.bbox and source_target.page_number:
+                    page_order = list(range(1, orig_analysis.page_count + 1))
+                    for page_op in approved_operations:
+                        if page_op.operation_type == "pdf_remove_pages" and page_op.page_numbers:
+                            removed = set(page_op.page_numbers)
+                            page_order = [
+                                original_page
+                                for current_page, original_page in enumerate(page_order, start=1)
+                                if current_page not in removed
+                            ]
+                        elif (
+                            page_op.operation_type == "pdf_reorder_pages"
+                            and page_op.page_numbers
+                            and sorted(page_op.page_numbers) == list(range(1, len(page_order) + 1))
+                        ):
+                            page_order = [page_order[index - 1] for index in page_op.page_numbers]
+                    if source_target.page_number in page_order:
+                        revised_page_number = page_order.index(source_target.page_number) + 1
+                        x0, y0, x1, y1 = source_target.bbox
+                        after_blocks = [
+                            block
+                            for block in rev_analysis.blocks
+                            if block.page_number == revised_page_number
+                            and block.bbox
+                            and block.bbox[0] <= x1 + 3
+                            and block.bbox[2] >= x0 - 3
+                            and block.bbox[1] <= y1 + 3
+                            and block.bbox[3] >= y0 - 3
+                        ]
+                    else:
+                        after_blocks = []
             before_text = "\n".join(block.text for block in before_blocks)
             after_text = "\n".join(block.text for block in after_blocks)
 
@@ -322,7 +358,7 @@ class DocumentQAAgent:
                 target_block_id = (
                     f"doc-t-{op.table_index}-r-{op.row_index}-c-{op.col_index}"
                 )
-            if fmt in {"docx", "pdf"} and target_block_id:
+            if fmt == "docx" and target_block_id:
                 target_text = rev_by_id.get(target_block_id, "")
                 text_found = op.new_text is None or op.new_text in target_text
             else:
