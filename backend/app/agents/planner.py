@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 from dataclasses import dataclass
 from typing import Literal, Protocol
@@ -119,6 +120,43 @@ def build_compact_document_context(analysis: DocumentAnalysis) -> str:
     return "\n".join(lines)
 
 
+def _sanitize_provider_error(exc: Exception) -> str:
+    """Return bounded provider diagnostics without leaking credentials or request content."""
+    message = str(getattr(exc, "message", "") or str(exc))
+    message = re.sub(r"AIza[0-9A-Za-z_-]{20,}", "[REDACTED_API_KEY]", message)
+    message = re.sub(r"(?i)(key|api_key|authorization)\\s*[:=]\\s*[^\\s,;]+", r"\\1=[REDACTED]", message)
+    message = re.sub(r"(?i)bearer\\s+[^\\s,;]+", "Bearer [REDACTED]", message)
+    return " ".join(message.split())[:600]
+
+
+def _simplify_provider_schema(schema: dict) -> dict:
+    """Reduce provider-side schema complexity; Pydantic remains the authoritative validator."""
+    # Gemini's JSON Schema compiler can reject otherwise-valid but over-constrained schemas.
+    # These limits are enforced after generation by GeminiPlanDraft/Pydantic instead.
+    removed = {
+        "title", "default", "maxLength", "minLength", "maxItems", "minItems",
+        "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "pattern",
+    }
+
+    def clean(value):
+        if isinstance(value, dict):
+            return {
+                key: clean(child)
+                for key, child in value.items()
+                if key not in removed
+            }
+        if isinstance(value, list):
+            return [clean(item) for item in value]
+        return value
+
+    return clean(schema)
+
+
+def build_gemini_response_schema() -> dict:
+    """Build a compact JSON Schema for Gemini; enforce full constraints locally afterward."""
+    return _simplify_provider_schema(GeminiPlanDraft.model_json_schema())
+
+
 def _extract_http_status(exc: Exception) -> int | None:
     for attr in ("code", "status_code"):
         val = getattr(exc, attr, None)
@@ -202,11 +240,17 @@ def classify_gemini_error(exc: Exception) -> ClassifiedError:
             tok in msg_lower
             for tok in (
                 "response_schema",
+                "response_json_schema",
                 "response_mime_type",
                 "structured output",
                 "json mode",
                 "schema is not supported",
                 "unsupported schema",
+                "schema complexity",
+                "schema is too complex",
+                "unsupported keyword",
+                "maxitems",
+                "maxlength",
             )
         )
         if schema_incompat:
@@ -327,8 +371,7 @@ class GoogleGenAIPlannerClient:
         config = types.GenerateContentConfig(
             system_instruction=SYSTEM_INSTRUCTION,
             response_mime_type="application/json",
-            response_schema=GeminiPlanDraft,
-            temperature=0.1,
+            response_json_schema=build_gemini_response_schema(),
             http_options=types.HttpOptions(
                 timeout=timeout_seconds * 1000,
                 retry_options=types.HttpRetryOptions(attempts=1),
@@ -461,6 +504,13 @@ class InstructionPlannerAgent:
                 except Exception as exc:
                     classified = classify_gemini_error(exc)
                     last_classified = classified
+                    logger.warning(
+                        "Gemini planning request failed: model=%s category=%s http_status=%s provider_error=%s",
+                        model_id,
+                        classified.category,
+                        classified.http_status,
+                        _sanitize_provider_error(exc),
+                    )
 
                     if not classified.allow_fallback:
                         duration_ms = max(0, int((time.monotonic() - started) * 1000))
@@ -495,7 +545,7 @@ class InstructionPlannerAgent:
                             model_id,
                             classified.http_status or classified.category,
                         )
-                        time.sleep(0.2)
+                        time.sleep(1.0)
                         continue
 
                     if classified.category in {"model_not_found", "schema_incompatible"}:
