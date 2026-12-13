@@ -219,6 +219,11 @@ class DocumentReaderAgent:
                     preview_rows=preview_rows,
                 )
             )
+            if any(cell.tables for row in table.rows for cell in row.cells):
+                warnings.append(
+                    f"Table {t_idx + 1} contains nested tables. Nested table content is not "
+                    "fully editable yet; review those cells manually before exporting."
+                )
 
         all_text = "\n".join(b.text for b in blocks)
         words = len(all_text.split())
