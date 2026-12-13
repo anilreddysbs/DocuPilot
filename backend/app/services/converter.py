@@ -153,6 +153,9 @@ def convert_pdf_to_docx_bytes(pdf_bytes: bytes, settings: Settings) -> tuple[byt
                 "c=Converter(sys.argv[1]); c.convert(sys.argv[2]); c.close()"
             )
             try:
+                # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit
+                # Fixed interpreter and constant script; user-controlled paths are argv
+                # values (not shell text), and shell=True is intentionally never used.
                 proc = subprocess.run(
                     [sys.executable, "-c", script, str(pdf_path), str(docx_path)],
                     capture_output=True,
