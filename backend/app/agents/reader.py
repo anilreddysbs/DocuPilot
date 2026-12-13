@@ -151,6 +151,8 @@ class DocumentReaderAgent:
                             kind="footer",
                             text=para.text,
                             style_name=para.style.name if para.style else None,
+                            is_protected=is_protected,
+                            protection_reason=protection_reason,
                             section_index=s_idx,
                             paragraph_index=p_idx,
                         )
