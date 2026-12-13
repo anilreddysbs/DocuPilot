@@ -75,7 +75,9 @@ class DocumentQAAgent:
             }
             expected_texts = Counter(
                 b.text for b in orig_analysis.blocks
-                if b.is_protected and b.page_number not in removed_pages
+                if b.is_protected
+                and b.block_id not in explicitly_unprotected_ids
+                and b.page_number not in removed_pages
             )
             actual_texts = Counter(
                 b.text for b in rev_analysis.blocks if b.is_protected
