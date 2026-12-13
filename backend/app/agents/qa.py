@@ -135,7 +135,7 @@ class DocumentQAAgent:
         elif orig_sha != rev_sha:
             checks.append("Created new revision with distinct SHA-256 hash; original untouched.")
 
-        if approved_operations and applied_count == 0:
+        if approved_operations and applied_count == 0 and failed_count == 0:
             errors.append(
                 "No approved operation was successfully applied; "
                 "refusing to create an empty revision."
