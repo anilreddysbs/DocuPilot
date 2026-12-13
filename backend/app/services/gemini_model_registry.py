@@ -281,6 +281,7 @@ class GeminiModelRegistry:
                 if (
                     primary in set(self._settings.gemini_allowed_models_list)
                     and primary not in self._unavailable_reasons
+                    and primary not in self._rate_limited_until
                 ):
                     return [primary]
 
