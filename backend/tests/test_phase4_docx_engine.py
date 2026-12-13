@@ -288,3 +288,67 @@ def test_stale_edit_plan_is_rejected_for_a_different_document_revision():
 
     assert response.status_code == 409
     assert "different document revision" in response.json()["detail"]
+
+
+
+def test_header_footer_replacement_clears_stale_extra_paragraphs():
+    doc = Document()
+    section = doc.sections[0]
+    section.header.paragraphs[0].text = "Old Header"
+    section.header.add_paragraph("Old Header continuation")
+    section.footer.paragraphs[0].text = "Old Footer"
+    section.footer.add_paragraph("Old Footer continuation")
+    buffer = io.BytesIO()
+    doc.save(buffer)
+    original = buffer.getvalue()
+
+    plan = EditPlan(
+        plan_id="header-footer-plan",
+        document_id="header-footer-doc",
+        document_format="docx",
+        source_sha256=hashlib.sha256(original).hexdigest(),
+        summary="Replace header and footer",
+        operations=[
+            EditOperation(
+                operation_id="header",
+                operation_type="edit_header_footer",
+                description="Replace header content",
+                target_scope="headers",
+                new_text="New Header",
+            ),
+            EditOperation(
+                operation_id="footer",
+                operation_type="edit_header_footer",
+                description="Replace footer content",
+                target_scope="footers",
+                new_text="New Footer",
+            ),
+        ],
+        protected_sections_note="Protected.",
+        model_used="test-model",
+    )
+
+    with make_authed_client() as client:
+        response = client.post(
+            "/api/edits/apply",
+            files={
+                "file": (
+                    "manual.docx",
+                    original,
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                )
+            },
+            data={
+                "plan_json": plan.model_dump_json(),
+                "approved_operation_ids_json": json.dumps(["header", "footer"]),
+            },
+        )
+
+    assert response.status_code == 200
+    revised = Document(io.BytesIO(base64.b64decode(response.json()["file_base64"])))
+    header_text = "\\n".join(p.text for p in revised.sections[0].header.paragraphs)
+    footer_text = "\\n".join(p.text for p in revised.sections[0].footer.paragraphs)
+    assert "New Header" in header_text
+    assert "Old Header continuation" not in header_text
+    assert "New Footer" in footer_text
+    assert "Old Footer continuation" not in footer_text
