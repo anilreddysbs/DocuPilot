@@ -256,6 +256,59 @@ def test_scanned_pdf_still_allows_safe_page_operations():
 
 
 
+
+def test_pdf_block_target_rejects_zero_based_page_number():
+    original = build_searchable_pdf_for_edits()
+    operation = EditOperation(
+        operation_id="op-invalid-page",
+        operation_type="replace_text",
+        description="Reject invalid zero page",
+        target_scope="block",
+        target_block_id="pdf-p0-b0",
+        old_text="ABC College",
+        new_text="XYZ College",
+    )
+    revised, outcomes = apply_pdf_operations(original, [operation])
+    assert revised == original
+    assert outcomes[0].status == "failed"
+    assert "page 0 is invalid" in outcomes[0].message
+
+
+def test_multiple_pdf_block_edits_use_original_block_positions():
+    original = build_searchable_pdf_for_edits()
+    operations = [
+        EditOperation(
+            operation_id="op-title",
+            operation_type="replace_text",
+            description="Update title block",
+            target_scope="block",
+            target_block_id="pdf-p1-b0",
+            old_text="ABC College",
+            new_text="XYZ College",
+            protect_code_and_outputs=True,
+        ),
+        EditOperation(
+            operation_id="op-footer",
+            operation_type="replace_text",
+            description="Update footer block",
+            target_scope="block",
+            target_block_id="pdf-p1-b2",
+            old_text="ABC College",
+            new_text="Footer Updated",
+            protect_code_and_outputs=True,
+        ),
+    ]
+    revised, outcomes = apply_pdf_operations(original, operations)
+    assert [item.status for item in outcomes] == ["applied", "applied"]
+    document = fitz.open(stream=revised, filetype="pdf")
+    try:
+        text = document.load_page(0).get_text("text")
+        assert "XYZ College" in text
+        assert "Footer Updated" in text
+        assert "return 'ABC College'" in text
+    finally:
+        document.close()
+
 def test_pdf_block_scoped_replacement_does_not_touch_other_blocks(tmp_path):
     original = build_searchable_pdf_for_edits()
     plan = EditPlan(
