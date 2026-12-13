@@ -62,7 +62,7 @@ def apply_pdf_operations(
         for op in ordered_operations:
             if op.operation_type != "replace_text" or not op.target_block_id:
                 continue
-            match = re.fullmatch(r"pdf-p(\\d+)-b(\\d+)", op.target_block_id)
+            match = re.fullmatch(r"pdf-p(\d+)-b(\d+)", op.target_block_id)
             if not match:
                 continue
             page_number, block_index = int(match.group(1)), int(match.group(2))
