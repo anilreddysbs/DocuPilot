@@ -119,6 +119,16 @@ def test_docx_multi_run_table_header_footer_formatting_and_code_protection():
                 ),
             ),
             EditOperation(
+                operation_id="op-protected-code",
+                operation_type="replace_text",
+                description="Attempt to replace protected code text",
+                target_scope="block",
+                target_block_id="doc-p-3",
+                old_text="Old Institute of Technology",
+                new_text="Should Not Change",
+                protect_code_and_outputs=True,
+            ),
+            EditOperation(
                 operation_id="op-margins",
                 operation_type="set_page_margins",
                 description="Set 1.0 inch margins",
@@ -154,6 +164,7 @@ def test_docx_multi_run_table_header_footer_formatting_and_code_protection():
     assert payload["qa_report"]["passed"] is True
     assert payload["qa_report"]["protected_sections_intact"] is True
     assert payload["qa_report"]["operations_applied"] == 5
+    assert payload["qa_report"]["operations_skipped"] == 1
     assert payload["qa_report"]["original_sha256"] == orig_sha
     assert payload["qa_report"]["revised_sha256"] != orig_sha
 
@@ -229,3 +240,51 @@ def test_apply_edits_requires_at_least_one_approved_operation():
         )
         assert resp.status_code == 400
         assert "Approval is required" in resp.json()["detail"]
+
+
+
+def test_stale_edit_plan_is_rejected_for_a_different_document_revision():
+    original_bytes = build_complex_lab_docx()
+    other_doc = Document(io.BytesIO(original_bytes))
+    other_doc.add_paragraph("A newer revision")
+    other_buffer = io.BytesIO()
+    other_doc.save(other_buffer)
+    newer_bytes = other_buffer.getvalue()
+
+    plan = EditPlan(
+        plan_id="stale-plan",
+        document_id="doc-1",
+        document_format="docx",
+        source_sha256=hashlib.sha256(original_bytes).hexdigest(),
+        summary="Update a heading",
+        operations=[
+            EditOperation(
+                operation_id="op-1",
+                operation_type="replace_text",
+                description="Replace a word",
+                old_text="Sorting",
+                new_text="Ordering",
+            )
+        ],
+        protected_sections_note="Protected.",
+        model_used="test-model",
+    )
+
+    with make_authed_client() as client:
+        response = client.post(
+            "/api/edits/apply",
+            files={
+                "file": (
+                    "lab_manual.docx",
+                    newer_bytes,
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                )
+            },
+            data={
+                "plan_json": plan.model_dump_json(),
+                "approved_operation_ids_json": json.dumps(["op-1"]),
+            },
+        )
+
+    assert response.status_code == 409
+    assert "different document revision" in response.json()["detail"]
