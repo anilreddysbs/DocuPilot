@@ -251,3 +251,49 @@ def test_scanned_pdf_still_allows_safe_page_operations():
         assert revised.page_count == 1
     finally:
         revised.close()
+
+
+
+def test_pdf_block_scoped_replacement_does_not_touch_other_blocks(tmp_path):
+    original = build_searchable_pdf_for_edits()
+    plan = EditPlan(
+        plan_id="pdf-block-plan",
+        document_id="pdf-doc-1",
+        document_format="pdf",
+        source_sha256=hashlib.sha256(original).hexdigest(),
+        summary="Update only the title block",
+        operations=[
+            EditOperation(
+                operation_id="op-title",
+                operation_type="replace_text",
+                description="Replace title text",
+                target_scope="block",
+                target_block_id="pdf-p1-b0",
+                old_text="ABC College",
+                new_text="XYZ College",
+                protect_code_and_outputs=True,
+            )
+        ],
+        protected_sections_note="Code protected.",
+        model_used="test-model",
+    )
+
+    client, _ = make_authed_client(tmp_path)
+    with client:
+        response = client.post(
+            "/api/edits/apply",
+            files={"file": ("manual.pdf", original, "application/pdf")},
+            data={
+                "plan_json": plan.model_dump_json(),
+                "approved_operation_ids_json": json.dumps(["op-title"]),
+            },
+        )
+
+    assert response.status_code == 200
+    revised = fitz.open(stream=base64.b64decode(response.json()["file_base64"]), filetype="pdf")
+    try:
+        text = revised.load_page(0).get_text("text")
+        assert "XYZ College" in text
+        assert "return 'ABC College'" in text
+    finally:
+        revised.close()
