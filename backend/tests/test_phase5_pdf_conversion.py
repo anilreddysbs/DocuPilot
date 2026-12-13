@@ -23,6 +23,7 @@ def build_searchable_pdf_for_edits() -> bytes:
     p1 = pdf.new_page()
     p1.insert_text((72, 72), "Lab Manual Title: ABC College")
     p1.insert_text((72, 110), "def code_block():\n    return 'ABC College'")
+    p1.insert_text((72, 145), "Footer: ABC College")
     p2 = pdf.new_page()
     p2.insert_text((72, 72), "Experiment 2: Data Structures")
     p3 = pdf.new_page()
@@ -111,6 +112,7 @@ def test_pdf_safe_replacement_and_page_operations(tmp_path):
         assert "XYZ College" in p1_text
         # Protected code block kept original string
         assert "return 'ABC College'" in p1_text
+        assert "Footer: ABC College" in text
     finally:
         rev_pdf.close()
 
