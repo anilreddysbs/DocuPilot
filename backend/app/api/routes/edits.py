@@ -199,7 +199,7 @@ async def apply_approved_edits(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="The edit plan format does not match the uploaded document.",
         )
-    if not plan.source_sha256 or plan.source_sha256 != actual_sha256:
+    if plan.source_sha256 != actual_sha256:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=(
