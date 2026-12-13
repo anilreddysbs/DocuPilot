@@ -2,6 +2,7 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { WorkspacePage } from "./WorkspacePage";
 import { apiClient } from "../services/api";
+import { getDocumentRecord } from "../services/storage";
 import type { PublicConfig } from "../types/api";
 import type { StoredDocumentRecord } from "../types/document";
 
@@ -19,6 +20,13 @@ vi.mock("../services/api", async () => {
   };
 });
 
+vi.mock("../services/storage", async () => {
+  const actual = await vi.importActual<typeof import("../services/storage")>(
+    "../services/storage"
+  );
+  return { ...actual, getDocumentRecord: vi.fn() };
+});
+
 vi.mock("../components/DocxPreview", () => ({
   DocxPreview: () => <div data-testid="docx-preview">DOCX Preview</div>,
 }));
@@ -28,6 +36,7 @@ vi.mock("../components/PdfPreview", () => ({
 }));
 
 const mockedClient = vi.mocked(apiClient);
+const mockedStorage = vi.mocked(getDocumentRecord);
 
 const config: PublicConfig = {
   app_name: "DocuPilot",
@@ -120,6 +129,7 @@ describe("WorkspacePage Phase 6 live preview and versioning", () => {
 
   it("applies approved edits to create Revision #1, renders diffs, and supports undo", async () => {
     let record = createDocRecord();
+    mockedStorage.getDocumentRecord.mockImplementation(async () => record);
     const onUpdateDocument = vi.fn(async (next: StoredDocumentRecord) => {
       record = next;
     });
