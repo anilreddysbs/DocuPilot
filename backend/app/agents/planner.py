@@ -144,19 +144,6 @@ def build_compact_document_context(
     return "\n".join(lines)
 
 
-def _sanitize_provider_error(exc: Exception) -> str:
-    """Return bounded provider diagnostics without leaking credentials or request content."""
-    message = str(getattr(exc, "message", "") or str(exc))
-    message = re.sub(r"AIza[0-9A-Za-z_-]{20,}", "[REDACTED_API_KEY]", message)
-    message = re.sub(
-        r"(?i)(key|api_key|authorization)\s*[:=]\s*[^\s,;]+",
-        r"\1=[REDACTED]",
-        message,
-    )
-    message = re.sub(r"(?i)bearer\s+[^\s,;]+", "Bearer [REDACTED]", message)
-    return " ".join(message.split())[:600]
-
-
 def _simplify_provider_schema(schema: dict) -> dict:
     """Reduce provider-side schema complexity; Pydantic remains the authoritative validator."""
     # Gemini's JSON Schema compiler can reject otherwise-valid but over-constrained schemas.
@@ -425,6 +412,20 @@ class GoogleGenAIPlannerClient:
 
         try:
             parsed = json.loads(raw_text)
+            if isinstance(parsed, dict):
+                operations = parsed.get("operations")
+                if isinstance(operations, list) and len(operations) > 25:
+                    total_operations = len(operations)
+                    parsed["operations"] = operations[:25]
+                    warnings = parsed.get("warnings")
+                    if not isinstance(warnings, list):
+                        warnings = []
+                    warnings.append(
+                        f"Gemini proposed {total_operations} operations. The first 25 "
+                        "are shown in this plan; split the remaining edits into a "
+                        "separate request after reviewing this plan."
+                    )
+                    parsed["warnings"] = warnings
             return GeminiPlanDraft.model_validate(parsed)
         except (json.JSONDecodeError, ValidationError, ValueError) as exc:
             raise MalformedPlanOutputError(f"Invalid plan schema: {type(exc).__name__}") from exc
@@ -532,13 +533,15 @@ class InstructionPlannerAgent:
                 except Exception as exc:
                     classified = classify_gemini_error(exc)
                     last_classified = classified
+                    # Provider messages can echo prompt/document content. Log only
+                    # allowlisted metadata; never persist raw provider error text.
                     logger.warning(
                         "Gemini planning request failed: model=%s category=%s "
-                        "http_status=%s provider_error=%s",
+                        "http_status=%s provider_error_type=%s",
                         model_id,
                         classified.category,
                         classified.http_status,
-                        _sanitize_provider_error(exc),
+                        type(exc).__name__,
                     )
 
                     if not classified.allow_fallback:
