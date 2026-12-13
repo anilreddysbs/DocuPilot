@@ -488,3 +488,44 @@ def test_discovery_failure_gracefully_attempts_primary_model():
     assert st.discovery_status == "discovery_failed"
     parsed_plan = json.loads(plan.model_dump_json())
     assert parsed_plan["execution_info"]["actual_model_used"] == "gemini-3.8-flash"
+
+
+def test_gemini_response_schema_is_simplified_and_keeps_local_validation():
+    from app.agents.planner import build_gemini_response_schema
+
+    schema = build_gemini_response_schema()
+    assert schema["type"] == "object"
+    assert "properties" in schema
+    assert "operations" in schema["properties"]
+
+    unsupported = {
+        "default", "maxLength", "minLength", "maxItems", "minItems",
+        "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "pattern",
+    }
+
+    def walk(value):
+        if isinstance(value, dict):
+            assert not (set(value) & unsupported)
+            for child in value.values():
+                walk(child)
+        elif isinstance(value, list):
+            for child in value:
+                walk(child)
+
+    walk(schema)
+
+    # Full limits and operation allowlists remain enforced by Pydantic after generation.
+    assert GeminiPlanDraft.model_fields["operations"].metadata
+    with __import__("pytest").raises(Exception):
+        GeminiPlanDraft.model_validate(
+            {
+                "summary": "Invalid operation",
+                "operations": [
+                    {
+                        "operation_id": "bad",
+                        "operation_type": "execute_shell",
+                        "description": "Must remain disallowed",
+                    }
+                ],
+            }
+        )
