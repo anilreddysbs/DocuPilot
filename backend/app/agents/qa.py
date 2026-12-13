@@ -12,7 +12,9 @@ from app.schemas.plan import EditOperation
 
 
 def _blocks_in_operation_scope(
-    analysis: DocumentAnalysis, operation: EditOperation
+    analysis: DocumentAnalysis,
+    operation: EditOperation,
+    ignore_page_number: bool = False,
 ) -> list:
     """Return extracted blocks that the operation was allowed to change."""
     blocks = analysis.blocks
@@ -24,7 +26,7 @@ def _blocks_in_operation_scope(
         )
         blocks = [b for b in blocks if b.block_id == expected_id]
     else:
-        if operation.page_number is not None:
+        if operation.page_number is not None and not ignore_page_number:
             blocks = [b for b in blocks if b.page_number == operation.page_number]
         if operation.target_scope == "headings":
             blocks = [b for b in blocks if b.kind == "heading"]
@@ -161,8 +163,16 @@ class DocumentQAAgent:
             }:
                 continue
 
-            before_blocks = _blocks_in_operation_scope(orig_analysis, op)
-            after_blocks = _blocks_in_operation_scope(rev_analysis, op)
+            page_operations_change_indices = fmt == "pdf" and any(
+                item.operation_type in {"pdf_remove_pages", "pdf_reorder_pages"}
+                for item in approved_operations
+            )
+            before_blocks = _blocks_in_operation_scope(
+                orig_analysis, op, ignore_page_number=page_operations_change_indices
+            )
+            after_blocks = _blocks_in_operation_scope(
+                rev_analysis, op, ignore_page_number=page_operations_change_indices
+            )
             before_text = "\n".join(block.text for block in before_blocks)
             after_text = "\n".join(block.text for block in after_blocks)
 
