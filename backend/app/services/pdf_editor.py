@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 import fitz
 
 from app.agents.reader import _detect_protected_block
@@ -97,15 +99,31 @@ def _apply_pdf_replace(pdf: fitz.Document, op: EditOperation) -> OperationOutcom
         )
 
     matches_to_apply: list[tuple[int, fitz.Rect, float]] = []
-    page_indices = (
-        [op.page_number - 1]
-        if op.page_number is not None and 1 <= op.page_number <= pdf.page_count
-        else list(range(pdf.page_count))
-    )
-
+    if op.page_number is not None and not 1 <= op.page_number <= pdf.page_count:
+        return OperationOutcome(operation_id=op.operation_id, operation_type=op.operation_type, status="failed", message=f"Page number {op.page_number} is out of range (1..{pdf.page_count}).")
+    if op.target_scope == "page" and op.page_number is None:
+        return OperationOutcome(operation_id=op.operation_id, operation_type=op.operation_type, status="failed", message="A page-scoped PDF replacement requires page_number.")
+    if op.target_scope == "block" and not op.target_block_id:
+        return OperationOutcome(operation_id=op.operation_id, operation_type=op.operation_type, status="failed", message="A block-scoped PDF replacement requires target_block_id.")
+    block_match = re.fullmatch(r"pdf-p(\d+)-b(\d+)", op.target_block_id or "")
+    target_block = (int(block_match.group(1)), int(block_match.group(2))) if block_match else None
+    if op.target_block_id and target_block is None:
+        return OperationOutcome(operation_id=op.operation_id, operation_type=op.operation_type, status="failed", message=f"Unsupported PDF target block ID: {op.target_block_id}.")
+    if target_block and target_block[0] > pdf.page_count:
+        return OperationOutcome(operation_id=op.operation_id, operation_type=op.operation_type, status="failed", message="The requested PDF target page no longer exists.")
+    if target_block and op.page_number and target_block[0] != op.page_number:
+        return OperationOutcome(operation_id=op.operation_id, operation_type=op.operation_type, status="failed", message="The target block and page number refer to different pages.")
+    selected_page = op.page_number or (target_block[0] if target_block else None)
+    page_indices = [selected_page - 1] if selected_page else list(range(pdf.page_count))
     for page_idx in page_indices:
         page = pdf.load_page(page_idx)
-        rects = page.search_for(op.old_text)
+        clip = None
+        if target_block:
+            text_blocks = [b for b in page.get_text("blocks") if len(b) >= 7 and b[6] == 0]
+            if target_block[1] >= len(text_blocks):
+                return OperationOutcome(operation_id=op.operation_id, operation_type=op.operation_type, status="failed", message="The requested PDF text block no longer exists in this revision.")
+            clip = fitz.Rect(text_blocks[target_block[1]][:4])
+        rects = page.search_for(op.old_text, clip=clip) if clip else page.search_for(op.old_text)
         for rect in rects:
             if op.protect_code_and_outputs and _rect_intersects_protected_block(page, rect):
                 continue
