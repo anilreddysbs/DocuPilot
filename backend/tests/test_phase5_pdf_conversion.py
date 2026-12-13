@@ -14,7 +14,8 @@ from fastapi.testclient import TestClient
 
 from app.core.config import Settings
 from app.main import create_app
-from app.schemas.plan import EditOperation, EditPlan
+from app.schemas.plan import EditOperation
+from app.services.pdf_editor import apply_pdf_operations, EditPlan
 
 
 def build_searchable_pdf_for_edits() -> bytes:
@@ -225,3 +226,28 @@ def test_pdf_to_docx_conversion_endpoint(tmp_path):
         else []
     )
     assert remaining == []
+
+
+
+def test_scanned_pdf_still_allows_safe_page_operations():
+    pdf = fitz.open()
+    pdf.new_page()
+    pdf.new_page()
+    scanned_bytes = pdf.tobytes()
+    pdf.close()
+
+    plan = EditOperation(
+        operation_id="remove-scanned-page",
+        operation_type="pdf_remove_pages",
+        description="Remove blank scanned page",
+        target_scope="page",
+        page_numbers=[2],
+    )
+    revised_bytes, outcomes = apply_pdf_operations(scanned_bytes, [plan])
+
+    assert outcomes[0].status == "applied"
+    revised = fitz.open(stream=revised_bytes, filetype="pdf")
+    try:
+        assert revised.page_count == 1
+    finally:
+        revised.close()
