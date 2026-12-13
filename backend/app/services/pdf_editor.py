@@ -58,6 +58,26 @@ def apply_pdf_operations(
         ordered_operations = [
             op for op in operations if op.operation_type == "replace_text"
         ] + [op for op in operations if op.operation_type != "replace_text"]
+        resolved_block_targets: dict[str, tuple[int, fitz.Rect]] = {}
+        for op in ordered_operations:
+            if op.operation_type != "replace_text" or not op.target_block_id:
+                continue
+            match = re.fullmatch(r"pdf-p(\\d+)-b(\\d+)", op.target_block_id)
+            if not match:
+                continue
+            page_number, block_index = int(match.group(1)), int(match.group(2))
+            if not 1 <= page_number <= pdf.page_count:
+                continue
+            source_page = pdf.load_page(page_number - 1)
+            source_blocks = [
+                block for block in source_page.get_text("blocks")
+                if len(block) >= 7 and block[6] == 0 and str(block[4]).strip()
+            ]
+            if 0 <= block_index < len(source_blocks):
+                resolved_block_targets[op.operation_id] = (
+                    page_number - 1,
+                    fitz.Rect(source_blocks[block_index][:4]),
+                )
         for op in ordered_operations:
             if op.operation_type == "replace_text":
                 if total_chars < 15:
@@ -73,7 +93,9 @@ def apply_pdf_operations(
                         )
                     )
                 else:
-                    outcomes.append(_apply_pdf_replace(pdf, op))
+                    outcomes.append(
+                        _apply_pdf_replace(pdf, op, resolved_block_targets.get(op.operation_id))
+                    )
             elif op.operation_type == "pdf_remove_pages":
                 outcomes.append(_apply_pdf_remove_pages(pdf, op))
             elif op.operation_type == "pdf_reorder_pages":
@@ -96,7 +118,11 @@ def apply_pdf_operations(
         pdf.close()
 
 
-def _apply_pdf_replace(pdf: fitz.Document, op: EditOperation) -> OperationOutcome:
+def _apply_pdf_replace(
+    pdf: fitz.Document,
+    op: EditOperation,
+    resolved_target: tuple[int, fitz.Rect] | None = None,
+) -> OperationOutcome:
     if not op.old_text or op.new_text is None:
         return OperationOutcome(
             operation_id=op.operation_id,
@@ -155,6 +181,13 @@ def _apply_pdf_replace(pdf: fitz.Document, op: EditOperation) -> OperationOutcom
             status="failed",
             message=f"Unsupported PDF target block ID: {op.target_block_id}.",
         )
+    if target_block and target_block[0] < 1:
+        return OperationOutcome(
+            operation_id=op.operation_id,
+            operation_type=op.operation_type,
+            status="failed",
+            message="PDF target page numbers are 1-based; page 0 is invalid.",
+        )
     if target_block and target_block[0] > pdf.page_count:
         return OperationOutcome(
             operation_id=op.operation_id,
@@ -170,11 +203,14 @@ def _apply_pdf_replace(pdf: fitz.Document, op: EditOperation) -> OperationOutcom
             message="The target block and page number refer to different pages.",
         )
     selected_page = op.page_number or (target_block[0] if target_block else None)
-    page_indices = [selected_page - 1] if selected_page else list(range(pdf.page_count))
+    if resolved_target is not None:
+        page_indices = [resolved_target[0]]
+    else:
+        page_indices = [selected_page - 1] if selected_page else list(range(pdf.page_count))
     for page_idx in page_indices:
         page = pdf.load_page(page_idx)
-        clip = None
-        if target_block:
+        clip = resolved_target[1] if resolved_target is not None else None
+        if target_block and resolved_target is None:
             text_blocks = [
                 b for b in page.get_text("blocks")
                 if len(b) >= 7 and b[6] == 0 and str(b[4]).strip()
