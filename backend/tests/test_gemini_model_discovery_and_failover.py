@@ -9,7 +9,11 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from app.agents.planner import InstructionPlannerAgent, MalformedPlanOutputError
+from app.agents.planner import (
+    InstructionPlannerAgent,
+    MalformedPlanOutputError,
+    _validate_gemini_plan_payload,
+)
 from app.api.routes.plans import get_planner_agent
 from app.core.config import Settings
 from app.main import create_app
@@ -532,3 +536,60 @@ def test_gemini_response_schema_is_simplified_and_keeps_local_validation():
                 ],
             }
         )
+
+def test_oversized_gemini_plan_is_bounded_with_visible_warning():
+    payload = {
+        "summary": "Many edits",
+        "operations": [
+            {
+                "operation_id": f"op-{index}",
+                "operation_type": "replace_text",
+                "description": f"Replace item {index}",
+                "target_scope": "all",
+                "old_text": f"old-{index}",
+                "new_text": f"new-{index}",
+            }
+            for index in range(30)
+        ],
+    }
+
+    draft = _validate_gemini_plan_payload(payload)
+
+    assert len(draft.operations) == 25
+    assert any("proposed 30 operations" in warning for warning in draft.warnings)
+    assert draft.operations[0].operation_id == "op-0"
+    assert draft.operations[-1].operation_id == "op-24"
+
+
+def test_provider_error_logs_never_include_echoed_document_content(caplog):
+    cfg = make_settings()
+    registry = GeminiModelRegistry(
+        settings=cfg,
+        discovery_client=PaginatedMockDiscoveryClient(default_mock_pages()),
+    )
+    secret_document_text = "PRIVATE_DOCUMENT_SENTINEL_9F31"
+    client = ScriptedPlannerClient(
+        {
+            "gemini-3.8-flash": [
+                FakeApiError(503, f"Upstream unavailable: {secret_document_text}", "UNAVAILABLE"),
+                FakeApiError(503, f"Upstream unavailable: {secret_document_text}", "UNAVAILABLE"),
+            ],
+            "gemini-3.6-flash": [
+                FakeApiError(503, f"Upstream unavailable: {secret_document_text}", "UNAVAILABLE"),
+                FakeApiError(503, f"Upstream unavailable: {secret_document_text}", "UNAVAILABLE"),
+            ],
+            "gemini-3.1-flash-lite": [
+                FakeApiError(503, f"Upstream unavailable: {secret_document_text}", "UNAVAILABLE"),
+                FakeApiError(503, f"Upstream unavailable: {secret_document_text}", "UNAVAILABLE"),
+            ],
+        }
+    )
+    agent = InstructionPlannerAgent(settings=cfg, client=client, registry=registry)
+
+    with caplog.at_level("WARNING", logger="app.agents.planner"):
+        with pytest.raises(Exception):
+            agent.create_plan("Replace college", sample_analysis())
+
+    assert secret_document_text not in caplog.text
+    assert "provider_error_type=FakeApiError" in caplog.text
+\n
