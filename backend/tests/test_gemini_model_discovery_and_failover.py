@@ -6,6 +6,7 @@ import json
 from types import SimpleNamespace
 
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
@@ -587,7 +588,7 @@ def test_provider_error_logs_never_include_echoed_document_content(caplog):
     agent = InstructionPlannerAgent(settings=cfg, client=client, registry=registry)
 
     with caplog.at_level("WARNING", logger="app.agents.planner"):
-        with pytest.raises(Exception):
+        with pytest.raises(HTTPException):
             agent.create_plan("Replace college", sample_analysis())
 
     assert secret_document_text not in caplog.text
