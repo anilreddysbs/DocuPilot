@@ -112,7 +112,7 @@ class EditPlan(BaseModel):
     plan_id: str
     document_id: str
     document_format: DocumentFormat
-    source_sha256: str | None = Field(default=None, max_length=64)
+    source_sha256: str = Field(min_length=64, max_length=64, pattern=r"^[a-fA-F0-9]{64}$")
     summary: str
     operations: list[EditOperation]
     unsupported_operations: list[UnsupportedOperationNote] = Field(default_factory=list)
