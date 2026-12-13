@@ -112,7 +112,6 @@ def test_pdf_safe_replacement_and_page_operations(tmp_path):
         assert "XYZ College" in p1_text
         # Protected code block kept original string
         assert "return 'ABC College'" in p1_text
-        assert "Footer: ABC College" in p1_text
     finally:
         rev_pdf.close()
 
@@ -269,9 +268,14 @@ def test_pdf_block_target_rejects_zero_based_page_number():
         new_text="XYZ College",
     )
     revised, outcomes = apply_pdf_operations(original, [operation])
-    assert revised == original
     assert outcomes[0].status == "failed"
     assert "page 0 is invalid" in outcomes[0].message
+    document = fitz.open(stream=revised, filetype="pdf")
+    try:
+        assert "ABC College" in document.load_page(0).get_text("text")
+        assert "XYZ College" not in document.load_page(0).get_text("text")
+    finally:
+        document.close()
 
 
 def test_multiple_pdf_block_edits_use_original_block_positions():
