@@ -141,17 +141,35 @@ class ContentEditingAgent:
                 )
             if op.new_text is not None:
                 updated = 0
-                for section in doc.sections:
-                    container = section.header if scope == "headers" else section.footer
-                    if container.paragraphs:
-                        set_paragraph_text_preserving_style(container.paragraphs[0], op.new_text)
+                if op.target_block_id:
+                    if paras:
+                        set_paragraph_text_preserving_style(paras[0], op.new_text)
+                        updated = 1
+                else:
+                    for section in doc.sections:
+                        container = section.header if scope == "headers" else section.footer
+                        container_paragraphs = list(container.paragraphs)
+                        if not container_paragraphs:
+                            continue
+                        if op.protect_code_and_outputs and any(
+                            is_paragraph_protected(p) for p in container_paragraphs
+                        ):
+                            continue
+                        set_paragraph_text_preserving_style(
+                            container_paragraphs[0], op.new_text
+                        )
+                        for extra in container_paragraphs[1:]:
+                            set_paragraph_text_preserving_style(extra, "")
                         updated += 1
                 return OperationOutcome(
                     operation_id=op.operation_id,
                     operation_type=op.operation_type,
                     status="applied" if updated else "skipped",
                     changes_count=updated,
-                    message=f"Updated {scope} across {updated} section(s).",
+                    message=(
+                        f"Updated {scope} in {updated} section(s) without leaving "
+                        "stale header/footer paragraphs."
+                    ),
                 )
 
         if op.operation_type == "edit_table_cell":
