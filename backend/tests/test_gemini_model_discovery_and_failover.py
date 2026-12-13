@@ -204,8 +204,6 @@ def test_discovery_excludes_model_without_generate_content_and_respects_fallback
     discovery = PaginatedMockDiscoveryClient(pages)
     registry = GeminiModelRegistry(settings=cfg, discovery_client=discovery)
     assert registry.get_candidate_model_ids() == ["gemini-3.6-flash", "gemini-3.1-flash-lite"]
-    now[0] += 61
-    assert registry.get_candidate_model_ids()[0] == "gemini-3.8-flash"
 
 
 def test_primary_503_bounded_retry_then_successful_fallback():
@@ -277,6 +275,8 @@ def test_model_specific_429_falls_back_while_project_quota_429_stops(monkeypatch
     plan = agent.create_plan("Replace college", sample_analysis())
     assert plan.model_used == "gemini-3.6-flash"
     assert registry.get_candidate_model_ids() == ["gemini-3.6-flash", "gemini-3.1-flash-lite"]
+    now[0] += 61
+    assert registry.get_candidate_model_ids()[0] == "gemini-3.8-flash"
 
     # Project-wide 429 -> stops immediately without fallback
     proj_429_client = ScriptedPlannerClient(
