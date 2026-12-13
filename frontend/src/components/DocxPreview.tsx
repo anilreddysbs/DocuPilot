@@ -20,13 +20,17 @@ export function DocxPreview({ blob }: DocxPreviewProps) {
       setLoading(true);
       setError(null);
       containerRef.current.innerHTML = "";
+      const renderHost = document.createElement("div");
       try {
-        await renderAsync(blob, containerRef.current, undefined, {
+        await renderAsync(blob, renderHost, undefined, {
           inWrapper: true,
           ignoreWidth: false,
           ignoreHeight: false,
           breakPages: true,
         });
+        if (!cancelled && containerRef.current) {
+          containerRef.current.replaceChildren(...Array.from(renderHost.childNodes));
+        }
       } catch (err) {
         if (!cancelled) {
           setError(err instanceof Error ? err.message : "Failed to render DOCX preview.");
@@ -39,6 +43,7 @@ export function DocxPreview({ blob }: DocxPreviewProps) {
     void render();
     return () => {
       cancelled = true;
+      if (containerRef.current) containerRef.current.replaceChildren();
     };
   }, [blob]);
 
