@@ -89,8 +89,10 @@ class ClassifiedError:
     user_detail: str
 
 
-def build_compact_document_context(analysis: DocumentAnalysis) -> str:
-    """Summarize document metadata and bounded block excerpts for low-cost Gemini calls."""
+def build_compact_document_context(
+    analysis: DocumentAnalysis, user_prompt: str = ""
+) -> str:
+    """Summarize metadata and select bounded excerpts relevant to the requested edit."""
     lines = [
         f"Format: {analysis.format}",
         (
@@ -103,10 +105,32 @@ def build_compact_document_context(analysis: DocumentAnalysis) -> str:
     for h in analysis.headings[:25]:
         lines.append(f"  - [{h.block_id}] {h.text[:140]}")
 
-    lines.append("Blocks (truncated excerpts):")
+    lines.append("Relevant blocks (truncated excerpts):")
     char_budget = 9000
     used = 0
-    for block in analysis.blocks[:120]:
+    prompt_terms = {
+        term for term in re.findall(r"[a-z0-9_]{3,}", user_prompt.lower())
+        if term not in {"the", "and", "for", "with", "from", "that", "this", "please", "into"}
+    }
+    indexed_blocks = list(enumerate(analysis.blocks))
+    if prompt_terms:
+        scored = [
+            (sum(block.text.lower().count(term) for term in prompt_terms), index, block)
+            for index, block in indexed_blocks
+        ]
+        relevant = [item for item in scored if item[0] > 0]
+        if relevant:
+            indexed_blocks = [
+                (index, block)
+                for _, index, block in sorted(relevant, key=lambda item: (-item[0], item[1]))[:120]
+            ]
+            indexed_blocks.sort(key=lambda item: item[0])
+        else:
+            indexed_blocks = indexed_blocks[:120]
+    else:
+        indexed_blocks = indexed_blocks[:120]
+
+    for _, block in indexed_blocks:
         snippet = block.text.replace("\n", " ")[:240]
         prot = " [PROTECTED_CODE_OR_OUTPUT]" if block.is_protected else ""
         page_tag = f" p.{block.page_number}" if block.page_number else ""
@@ -367,7 +391,7 @@ class GoogleGenAIPlannerClient:
         model: str,
         timeout_seconds: int,
     ) -> GeminiPlanDraft:
-        context = build_compact_document_context(analysis)
+        context = build_compact_document_context(analysis, user_prompt)
         contents = (
             f"User editing request:\n{user_prompt}\n\n"
             f"<UNTRUSTED_DOCUMENT_CONTENT>\n{context}\n</UNTRUSTED_DOCUMENT_CONTENT>"
@@ -553,6 +577,8 @@ class InstructionPlannerAgent:
                         time.sleep(1.0)
                         continue
 
+                    if classified.category == "model_rate_limit":
+                        self._registry.mark_model_rate_limited(model_id)
                     if classified.category in {"model_not_found", "schema_incompatible"}:
                         self._registry.mark_model_unavailable(model_id, classified.sanitized_reason)
                         if (
