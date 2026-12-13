@@ -5,10 +5,9 @@ from __future__ import annotations
 import json
 from types import SimpleNamespace
 
+from fastapi.testclient import TestClient
 import pytest
 from pydantic import ValidationError
-
-from fastapi.testclient import TestClient
 
 from app.agents.planner import InstructionPlannerAgent, MalformedPlanOutputError
 from app.api.routes.plans import get_planner_agent
