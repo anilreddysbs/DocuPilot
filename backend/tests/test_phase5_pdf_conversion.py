@@ -61,6 +61,7 @@ def test_pdf_safe_replacement_and_page_operations(tmp_path):
         plan_id="pdf-plan-1",
         document_id="pdf-doc-1",
         document_format="pdf",
+        source_sha256=hashlib.sha256(orig_pdf).hexdigest(),
         summary="Replace ABC College with XYZ College and remove page 3",
         operations=[
             EditOperation(
@@ -119,6 +120,7 @@ def test_pdf_overflowing_replacement_is_rejected(tmp_path):
         plan_id="pdf-overflow",
         document_id="pdf-doc-1",
         document_format="pdf",
+        source_sha256=hashlib.sha256(orig_pdf).hexdigest(),
         summary="Overflow test",
         operations=[
             EditOperation(
