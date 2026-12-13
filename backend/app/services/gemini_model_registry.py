@@ -189,6 +189,7 @@ class GeminiModelRegistry:
         with self._lock:
             if clear_unavailable:
                 self._unavailable_reasons.clear()
+                self._rate_limited_until.clear()
 
             client = self._resolve_discovery_client()
             if client is None:
