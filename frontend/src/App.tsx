@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   DownloadCloud,
   FileText,
@@ -33,6 +33,7 @@ interface BeforeInstallPromptEvent extends Event {
 }
 
 const LOCAL_LOGOUT_KEY = "docupilot_local_logout";
+const LOCAL_AUTH_PENDING_KEY = "docupilot_auth_pending";
 
 function isLocallyLoggedOut(): boolean {
   try {
@@ -67,6 +68,7 @@ export function AppContent() {
   const [health, setHealth] = useState<HealthStatus | null>(null);
   const [config, setConfig] = useState<PublicConfig | null>(null);
   const [session, setSession] = useState<SessionStatus | null>(null);
+  const authRequestIdRef = useRef(0);
 
   const [documents, setDocuments] = useState<StoredDocumentRecord[]>([]);
   const [storageUsageBytes, setStorageUsageBytes] = useState<number | null>(null);
@@ -94,6 +96,29 @@ export function AppContent() {
       window.removeEventListener("offline", onOffline);
       window.removeEventListener("beforeinstallprompt", onBeforeInstall);
     };
+  }, []);
+
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === LOCAL_LOGOUT_KEY && event.newValue === "1") {
+        authRequestIdRef.current += 1;
+        setSession({ authenticated: false, expires_at: null, environment: "production" });
+        setAuthSubmitting(false);
+      }
+      if (event.key === LOCAL_LOGOUT_KEY && event.newValue === null) {
+        const requestId = ++authRequestIdRef.current;
+        void apiClient.getSession().then((nextSession) => {
+          if (requestId === authRequestIdRef.current && !isLocallyLoggedOut()) {
+            setSession(nextSession);
+          }
+        }).catch(() => undefined);
+      }
+      if (event.key === LOCAL_AUTH_PENDING_KEY) {
+        setAuthSubmitting(event.newValue === "logout");
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
   }, []);
 
   const refreshStorageStats = useCallback(async () => {
@@ -141,21 +166,31 @@ export function AppContent() {
   }, [loadBootstrap]);
 
   const handleLogin = async (password: string) => {
+    if (window.localStorage.getItem(LOCAL_AUTH_PENDING_KEY) === "logout") {
+      setAuthError("Please wait for sign-out to finish before signing in again.");
+      return;
+    }
+    const requestId = ++authRequestIdRef.current;
     setAuthSubmitting(true);
     setAuthError(null);
     try {
       const nextSession = await apiClient.login(password);
+      if (requestId !== authRequestIdRef.current) return;
       setLocallyLoggedOut(false);
       setSession(nextSession);
     } catch (err) {
+      if (requestId !== authRequestIdRef.current) return;
       const msg = err instanceof ApiClientError ? err.message : "Login failed.";
       setAuthError(msg);
     } finally {
-      setAuthSubmitting(false);
+      if (requestId === authRequestIdRef.current) setAuthSubmitting(false);
     }
   };
 
   const handleLogout = async () => {
+    const requestId = ++authRequestIdRef.current;
+    window.localStorage.setItem(LOCAL_AUTH_PENDING_KEY, "logout");
+    setAuthSubmitting(true);
     setLocallyLoggedOut(true);
     setSession({
       authenticated: false,
@@ -165,9 +200,14 @@ export function AppContent() {
     setAuthError(null);
     try {
       const nextSession = await apiClient.logout();
-      setSession(nextSession);
+      if (requestId === authRequestIdRef.current) setSession(nextSession);
     } catch {
-      setAuthError("Signed out on this device. The server session will be cleared when you reconnect.");
+      if (requestId === authRequestIdRef.current) {
+        setAuthError("Signed out on this device. The server session will be cleared when you reconnect.");
+      }
+    } finally {
+      window.localStorage.removeItem(LOCAL_AUTH_PENDING_KEY);
+      if (requestId === authRequestIdRef.current) setAuthSubmitting(false);
     }
   };
 
@@ -250,7 +290,9 @@ export function AppContent() {
     const updatedList = await listDocumentRecords();
     setDocuments(updatedList);
     await refreshStorageStats();
-    setActiveDocumentId(updated.documentId);
+    if (activeDocumentId === updated.documentId) {
+      setActiveDocumentId(updated.documentId);
+    }
   };
 
   const handleInstallPwa = async () => {
