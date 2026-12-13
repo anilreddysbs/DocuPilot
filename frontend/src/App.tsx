@@ -251,11 +251,11 @@ export function AppContent() {
     );
   }
 
-  if (!session?.authenticated && isOnline) {
+  if (!session?.authenticated) {
     return (
       <LoginPage
         config={config}
-        error={authError}
+        error={isOnline ? authError : "Connect to the internet to verify your session. Cached documents stay locked while offline."}
         submitting={authSubmitting}
         onLogin={handleLogin}
       />
