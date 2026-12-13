@@ -112,9 +112,8 @@ class LoginRateLimiter:
 
 def get_client_key(request: Request) -> str:
     """Determine client IP key for rate limiting."""
-    forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
+    # Do not trust X-Forwarded-For unless the ASGI server is configured with
+    # an explicit trusted-proxy chain; otherwise clients can spoof rate-limit keys.
     if request.client and request.client.host:
         return request.client.host
     return "unknown"
