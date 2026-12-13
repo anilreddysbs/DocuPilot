@@ -104,6 +104,18 @@ def _apply_pdf_replace(pdf: fitz.Document, op: EditOperation) -> OperationOutcom
             status="failed",
             message="replace_text requires both old_text and new_text.",
         )
+    try:
+        op.new_text.encode("cp1252")
+    except UnicodeEncodeError:
+        return OperationOutcome(
+            operation_id=op.operation_id,
+            operation_type=op.operation_type,
+            status="failed",
+            message=(
+                "This PDF replacement contains characters that the built-in PDF font "
+                "cannot render safely. Convert to DOCX before making this edit."
+            ),
+        )
 
     matches_to_apply: list[tuple[int, fitz.Rect, float]] = []
     if op.page_number is not None and not 1 <= op.page_number <= pdf.page_count:
