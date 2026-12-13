@@ -151,11 +151,21 @@ class DocumentQAAgent:
             before_text = "\n".join(block.text for block in before_blocks)
             after_text = "\n".join(block.text for block in after_blocks)
 
-            if fmt == "docx" and op.target_block_id:
-                target_text = rev_by_id.get(op.target_block_id, "")
+            target_block_id = op.target_block_id
+            if (
+                not target_block_id
+                and op.table_index is not None
+                and op.row_index is not None
+                and op.col_index is not None
+            ):
+                target_block_id = (
+                    f"doc-t-{op.table_index}-r-{op.row_index}-c-{op.col_index}"
+                )
+            if fmt == "docx" and target_block_id:
+                target_text = rev_by_id.get(target_block_id, "")
                 text_found = op.new_text is None or op.new_text in target_text
             else:
-                text_found = op.new_text is None or op.new_text in rev_full_text
+                text_found = op.new_text is None or op.new_text in after_text
 
             if op.new_text and not text_found:
                 errors.append(
