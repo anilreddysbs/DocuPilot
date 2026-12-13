@@ -29,7 +29,7 @@ def sample_analysis() -> DocumentAnalysis:
         filename="lab_manual.docx",
         format="docx",
         file_size_bytes=1024,
-        sha256="sha-1",
+        sha256="a" * 64,
         page_count=1,
         is_searchable=True,
         is_scanned=False,
