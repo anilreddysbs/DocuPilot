@@ -192,6 +192,7 @@ def validate_and_enrich_plan(
         plan_id=uuid.uuid4().hex,
         document_id=analysis.document_id,
         document_format=analysis.format,
+        source_sha256=analysis.sha256,
         summary=draft.summary,
         operations=accepted,
         unsupported_operations=unsupported,
