@@ -10,6 +10,7 @@ import sys
 import threading
 from pathlib import Path
 
+import fitz
 from docx import Document
 from fastapi import HTTPException, status
 
@@ -89,6 +90,20 @@ def convert_docx_to_pdf_bytes(docx_bytes: bytes, settings: Settings) -> tuple[by
                 )
 
             pdf_bytes = pdf_path.read_bytes()
+            if len(pdf_bytes) > settings.max_upload_bytes:
+                raise HTTPException(
+                    status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                    detail="Converted PDF exceeds the configured file-size limit.",
+                )
+            with fitz.open(stream=pdf_bytes, filetype="pdf") as converted_pdf:
+                if converted_pdf.page_count > settings.max_document_pages:
+                    raise HTTPException(
+                        status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                        detail=(
+                            f"Converted PDF has {converted_pdf.page_count} pages, exceeding "
+                            f"the configured limit of {settings.max_document_pages}."
+                        ),
+                    )
             if not pdf_bytes.startswith(b"%PDF-"):
                 raise HTTPException(
                     status_code=status.HTTP_502_BAD_GATEWAY,
