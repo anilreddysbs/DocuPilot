@@ -100,20 +100,35 @@ class DocumentQAAgent:
         rev_by_id = {b.block_id: b.text for b in rev_analysis.blocks}
         protected_intact = True
         if fmt == "pdf":
-            removed_pages = {
-                page
-                for op in approved_operations
-                if op.operation_type == "pdf_remove_pages"
-                for page in (op.page_numbers or [])
-            }
+            surviving_original_pages = list(range(1, orig_analysis.page_count + 1))
+            for operation in approved_operations:
+                if operation.operation_type == "pdf_remove_pages":
+                    for page_number in sorted(set(operation.page_numbers or []), reverse=True):
+                        if 1 <= page_number <= len(surviving_original_pages):
+                            surviving_original_pages.pop(page_number - 1)
+                elif operation.operation_type == "pdf_reorder_pages":
+                    requested_order = operation.page_numbers or []
+                    if sorted(requested_order) == list(
+                        range(1, len(surviving_original_pages) + 1)
+                    ):
+                        surviving_original_pages = [
+                            surviving_original_pages[index - 1]
+                            for index in requested_order
+                        ]
+
+            if rev_analysis.page_count != len(surviving_original_pages):
+                errors.append(
+                    "PDF page count does not match the approved page removal/reorder operations."
+                )
             expected_texts = Counter(
-                b.text for b in orig_analysis.blocks
-                if b.is_protected
-                and b.block_id not in explicitly_unprotected_ids
-                and b.page_number not in removed_pages
+                block.text
+                for block in orig_analysis.blocks
+                if block.is_protected
+                and block.block_id not in explicitly_unprotected_ids
+                and block.page_number in surviving_original_pages
             )
             actual_texts = Counter(
-                b.text for b in rev_analysis.blocks if b.is_protected
+                block.text for block in rev_analysis.blocks if block.is_protected
             )
             if expected_texts != actual_texts:
                 protected_intact = False
