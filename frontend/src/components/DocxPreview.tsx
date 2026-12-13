@@ -15,11 +15,12 @@ export function DocxPreview({ blob }: DocxPreviewProps) {
 
   useEffect(() => {
     let cancelled = false;
+    const host = containerRef.current;
     const render = async () => {
-      if (!containerRef.current) return;
+      if (!host) return;
       setLoading(true);
       setError(null);
-      containerRef.current.innerHTML = "";
+      host.replaceChildren();
       const renderHost = document.createElement("div");
       try {
         await renderAsync(blob, renderHost, undefined, {
@@ -28,8 +29,8 @@ export function DocxPreview({ blob }: DocxPreviewProps) {
           ignoreHeight: false,
           breakPages: true,
         });
-        if (!cancelled && containerRef.current) {
-          containerRef.current.replaceChildren(...Array.from(renderHost.childNodes));
+        if (!cancelled) {
+          host.replaceChildren(...Array.from(renderHost.childNodes));
         }
       } catch (err) {
         if (!cancelled) {
@@ -43,7 +44,7 @@ export function DocxPreview({ blob }: DocxPreviewProps) {
     void render();
     return () => {
       cancelled = true;
-      if (containerRef.current) containerRef.current.replaceChildren();
+      host?.replaceChildren();
     };
   }, [blob]);
 
