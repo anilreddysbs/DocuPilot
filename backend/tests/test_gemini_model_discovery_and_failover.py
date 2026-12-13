@@ -498,6 +498,9 @@ def test_discovery_failure_gracefully_attempts_primary_model():
     assert plan.model_used == "gemini-3.8-flash"
     st = registry.get_status(trigger_discovery=False)
     assert st.discovery_status == "discovery_failed"
+    failing_discovery.fail_next = True
+    registry.mark_model_rate_limited("gemini-3.8-flash")
+    assert registry.get_candidate_model_ids() == []
     parsed_plan = json.loads(plan.model_dump_json())
     assert parsed_plan["execution_info"]["actual_model_used"] == "gemini-3.8-flash"
 
