@@ -88,7 +88,7 @@ def _execute_docx_sync(
     )
 
     if not qa_report.passed:
-        err_list = qa_report.errors or [
+        err_list = qa_report.errors + [
             o.message for o in ordered_outcomes if o.status == "failed"
         ]
         raise HTTPException(
@@ -139,7 +139,7 @@ def _execute_pdf_sync(
     )
 
     if not qa_report.passed:
-        err_list = qa_report.errors or [
+        err_list = qa_report.errors + [
             o.message for o in outcomes if o.status == "failed"
         ]
         raise HTTPException(
