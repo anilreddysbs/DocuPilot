@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 from app.core.config import Settings
 from app.main import create_app
 from app.schemas.plan import EditOperation, EditPlan
+from app.services.pdf_editor import apply_pdf_operations
 
 
 def build_searchable_pdf_for_edits() -> bytes:
@@ -22,6 +23,7 @@ def build_searchable_pdf_for_edits() -> bytes:
     p1 = pdf.new_page()
     p1.insert_text((72, 72), "Lab Manual Title: ABC College")
     p1.insert_text((72, 110), "def code_block():\n    return 'ABC College'")
+    p1.insert_text((72, 145), "Footer: ABC College")
     p2 = pdf.new_page()
     p2.insert_text((72, 72), "Experiment 2: Data Structures")
     p3 = pdf.new_page()
@@ -61,6 +63,7 @@ def test_pdf_safe_replacement_and_page_operations(tmp_path):
         plan_id="pdf-plan-1",
         document_id="pdf-doc-1",
         document_format="pdf",
+        source_sha256=hashlib.sha256(orig_pdf).hexdigest(),
         summary="Replace ABC College with XYZ College and remove page 3",
         operations=[
             EditOperation(
@@ -119,6 +122,7 @@ def test_pdf_overflowing_replacement_is_rejected(tmp_path):
         plan_id="pdf-overflow",
         document_id="pdf-doc-1",
         document_format="pdf",
+        source_sha256=hashlib.sha256(orig_pdf).hexdigest(),
         summary="Overflow test",
         operations=[
             EditOperation(
@@ -223,3 +227,133 @@ def test_pdf_to_docx_conversion_endpoint(tmp_path):
         else []
     )
     assert remaining == []
+
+
+
+def test_scanned_pdf_still_allows_safe_page_operations():
+    pdf = fitz.open()
+    pdf.new_page()
+    pdf.new_page()
+    scanned_bytes = pdf.tobytes()
+    pdf.close()
+
+    plan = EditOperation(
+        operation_id="remove-scanned-page",
+        operation_type="pdf_remove_pages",
+        description="Remove blank scanned page",
+        target_scope="page",
+        page_numbers=[2],
+    )
+    revised_bytes, outcomes = apply_pdf_operations(scanned_bytes, [plan])
+
+    assert outcomes[0].status == "applied"
+    revised = fitz.open(stream=revised_bytes, filetype="pdf")
+    try:
+        assert revised.page_count == 1
+    finally:
+        revised.close()
+
+
+
+
+def test_pdf_block_target_rejects_zero_based_page_number():
+    original = build_searchable_pdf_for_edits()
+    operation = EditOperation(
+        operation_id="op-invalid-page",
+        operation_type="replace_text",
+        description="Reject invalid zero page",
+        target_scope="block",
+        target_block_id="pdf-p0-b0",
+        old_text="ABC College",
+        new_text="XYZ College",
+    )
+    revised, outcomes = apply_pdf_operations(original, [operation])
+    assert outcomes[0].status == "failed"
+    assert "page 0 is invalid" in outcomes[0].message
+    document = fitz.open(stream=revised, filetype="pdf")
+    try:
+        assert "ABC College" in document.load_page(0).get_text("text")
+        assert "XYZ College" not in document.load_page(0).get_text("text")
+    finally:
+        document.close()
+
+
+def test_multiple_pdf_block_edits_use_original_block_positions():
+    original = build_searchable_pdf_for_edits()
+    operations = [
+        EditOperation(
+            operation_id="op-title",
+            operation_type="replace_text",
+            description="Update title block",
+            target_scope="block",
+            target_block_id="pdf-p1-b0",
+            old_text="ABC College",
+            new_text="XYZ College",
+            protect_code_and_outputs=True,
+        ),
+        EditOperation(
+            operation_id="op-footer",
+            operation_type="replace_text",
+            description="Update footer block",
+            target_scope="block",
+            target_block_id="pdf-p1-b2",
+            old_text="ABC College",
+            new_text="Footer Updated",
+            protect_code_and_outputs=True,
+        ),
+    ]
+    revised, outcomes = apply_pdf_operations(original, operations)
+    assert [item.status for item in outcomes] == ["applied", "applied"]
+    document = fitz.open(stream=revised, filetype="pdf")
+    try:
+        text = document.load_page(0).get_text("text")
+        assert "XYZ College" in text
+        assert "Footer Updated" in text
+        assert "return 'ABC College'" in text
+    finally:
+        document.close()
+
+def test_pdf_block_scoped_replacement_does_not_touch_other_blocks(tmp_path):
+    original = build_searchable_pdf_for_edits()
+    plan = EditPlan(
+        plan_id="pdf-block-plan",
+        document_id="pdf-doc-1",
+        document_format="pdf",
+        source_sha256=hashlib.sha256(original).hexdigest(),
+        summary="Update only the title block",
+        operations=[
+            EditOperation(
+                operation_id="op-title",
+                operation_type="replace_text",
+                description="Replace title text",
+                target_scope="block",
+                target_block_id="pdf-p1-b0",
+                old_text="ABC College",
+                new_text="XYZ College",
+                protect_code_and_outputs=True,
+            )
+        ],
+        protected_sections_note="Code protected.",
+        model_used="test-model",
+    )
+
+    client, _ = make_authed_client(tmp_path)
+    with client:
+        response = client.post(
+            "/api/edits/apply",
+            files={"file": ("manual.pdf", original, "application/pdf")},
+            data={
+                "plan_json": plan.model_dump_json(),
+                "approved_operation_ids_json": json.dumps(["op-title"]),
+            },
+        )
+
+    assert response.status_code == 200
+    revised = fitz.open(stream=base64.b64decode(response.json()["file_base64"]), filetype="pdf")
+    try:
+        text = revised.load_page(0).get_text("text")
+        assert "XYZ College" in text
+        assert "return 'ABC College'" in text
+        assert "Footer: ABC College" in text
+    finally:
+        revised.close()

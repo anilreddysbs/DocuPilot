@@ -15,18 +15,23 @@ export function DocxPreview({ blob }: DocxPreviewProps) {
 
   useEffect(() => {
     let cancelled = false;
+    const host = containerRef.current;
     const render = async () => {
-      if (!containerRef.current) return;
+      if (!host) return;
       setLoading(true);
       setError(null);
-      containerRef.current.innerHTML = "";
+      host.replaceChildren();
+      const renderHost = document.createElement("div");
       try {
-        await renderAsync(blob, containerRef.current, undefined, {
+        await renderAsync(blob, renderHost, undefined, {
           inWrapper: true,
           ignoreWidth: false,
           ignoreHeight: false,
           breakPages: true,
         });
+        if (!cancelled) {
+          host.replaceChildren(...Array.from(renderHost.childNodes));
+        }
       } catch (err) {
         if (!cancelled) {
           setError(err instanceof Error ? err.message : "Failed to render DOCX preview.");
@@ -39,6 +44,7 @@ export function DocxPreview({ blob }: DocxPreviewProps) {
     void render();
     return () => {
       cancelled = true;
+      host?.replaceChildren();
     };
   }, [blob]);
 

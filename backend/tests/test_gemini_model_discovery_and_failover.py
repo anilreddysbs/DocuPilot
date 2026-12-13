@@ -5,9 +5,16 @@ from __future__ import annotations
 import json
 from types import SimpleNamespace
 
+import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 
-from app.agents.planner import InstructionPlannerAgent, MalformedPlanOutputError
+from app.agents.planner import (
+    InstructionPlannerAgent,
+    MalformedPlanOutputError,
+    _validate_gemini_plan_payload,
+)
 from app.api.routes.plans import get_planner_agent
 from app.core.config import Settings
 from app.main import create_app
@@ -22,7 +29,7 @@ def sample_analysis() -> DocumentAnalysis:
         filename="lab_manual.docx",
         format="docx",
         file_size_bytes=1024,
-        sha256="sha-1",
+        sha256="a" * 64,
         page_count=1,
         is_searchable=True,
         is_scanned=False,
@@ -248,8 +255,10 @@ def test_primary_404_refreshes_cache_marks_unavailable_and_falls_back():
     assert "gemini-3.8-flash" not in registry.get_candidate_model_ids()
 
 
-def test_model_specific_429_falls_back_while_project_quota_429_stops():
+def test_model_specific_429_falls_back_while_project_quota_429_stops(monkeypatch):
     cfg = make_settings()
+    now = [100.0]
+    monkeypatch.setattr("app.services.gemini_model_registry.time.monotonic", lambda: now[0])
     discovery = PaginatedMockDiscoveryClient(default_mock_pages())
     registry = GeminiModelRegistry(settings=cfg, discovery_client=discovery)
 
@@ -265,6 +274,9 @@ def test_model_specific_429_falls_back_while_project_quota_429_stops():
     agent = InstructionPlannerAgent(settings=cfg, client=model_429_client, registry=registry)
     plan = agent.create_plan("Replace college", sample_analysis())
     assert plan.model_used == "gemini-3.6-flash"
+    assert registry.get_candidate_model_ids() == ["gemini-3.6-flash", "gemini-3.1-flash-lite"]
+    now[0] += 61
+    assert registry.get_candidate_model_ids()[0] == "gemini-3.8-flash"
 
     # Project-wide 429 -> stops immediately without fallback
     proj_429_client = ScriptedPlannerClient(
@@ -486,5 +498,106 @@ def test_discovery_failure_gracefully_attempts_primary_model():
     assert plan.model_used == "gemini-3.8-flash"
     st = registry.get_status(trigger_discovery=False)
     assert st.discovery_status == "discovery_failed"
+    failing_discovery.fail_next = True
+    registry.mark_model_rate_limited("gemini-3.8-flash")
+    assert registry.get_candidate_model_ids() == []
     parsed_plan = json.loads(plan.model_dump_json())
     assert parsed_plan["execution_info"]["actual_model_used"] == "gemini-3.8-flash"
+
+
+def test_gemini_response_schema_is_simplified_and_keeps_local_validation():
+    from app.agents.planner import build_gemini_response_schema
+
+    schema = build_gemini_response_schema()
+    assert schema["type"] == "object"
+    assert "properties" in schema
+    assert "operations" in schema["properties"]
+
+    unsupported = {
+        "default", "maxLength", "minLength", "maxItems", "minItems",
+        "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "pattern",
+    }
+
+    def walk(value):
+        if isinstance(value, dict):
+            assert not (set(value) & unsupported)
+            for child in value.values():
+                walk(child)
+        elif isinstance(value, list):
+            for child in value:
+                walk(child)
+
+    walk(schema)
+
+    # Full limits and operation allowlists remain enforced by Pydantic after generation.
+    assert GeminiPlanDraft.model_fields["operations"].metadata
+    with pytest.raises(ValidationError):
+        GeminiPlanDraft.model_validate(
+            {
+                "summary": "Invalid operation",
+                "operations": [
+                    {
+                        "operation_id": "bad",
+                        "operation_type": "execute_shell",
+                        "description": "Must remain disallowed",
+                    }
+                ],
+            }
+        )
+
+def test_oversized_gemini_plan_is_bounded_with_visible_warning():
+    payload = {
+        "summary": "Many edits",
+        "operations": [
+            {
+                "operation_id": f"op-{index}",
+                "operation_type": "replace_text",
+                "description": f"Replace item {index}",
+                "target_scope": "all",
+                "old_text": f"old-{index}",
+                "new_text": f"new-{index}",
+            }
+            for index in range(30)
+        ],
+    }
+
+    draft = _validate_gemini_plan_payload(payload)
+
+    assert len(draft.operations) == 25
+    assert any("proposed 30 operations" in warning for warning in draft.warnings)
+    assert draft.operations[0].operation_id == "op-0"
+    assert draft.operations[-1].operation_id == "op-24"
+
+
+def test_provider_error_logs_never_include_echoed_document_content(caplog):
+    cfg = make_settings()
+    registry = GeminiModelRegistry(
+        settings=cfg,
+        discovery_client=PaginatedMockDiscoveryClient(default_mock_pages()),
+    )
+    secret_document_text = "PRIVATE_DOCUMENT_SENTINEL_9F31"
+    client = ScriptedPlannerClient(
+        {
+            "gemini-3.8-flash": [
+                FakeApiError(503, f"Upstream unavailable: {secret_document_text}", "UNAVAILABLE"),
+                FakeApiError(503, f"Upstream unavailable: {secret_document_text}", "UNAVAILABLE"),
+            ],
+            "gemini-3.6-flash": [
+                FakeApiError(503, f"Upstream unavailable: {secret_document_text}", "UNAVAILABLE"),
+                FakeApiError(503, f"Upstream unavailable: {secret_document_text}", "UNAVAILABLE"),
+            ],
+            "gemini-3.1-flash-lite": [
+                FakeApiError(503, f"Upstream unavailable: {secret_document_text}", "UNAVAILABLE"),
+                FakeApiError(503, f"Upstream unavailable: {secret_document_text}", "UNAVAILABLE"),
+            ],
+        }
+    )
+    agent = InstructionPlannerAgent(settings=cfg, client=client, registry=registry)
+
+    with caplog.at_level("WARNING", logger="app.agents.planner"):
+        with pytest.raises(HTTPException):
+            agent.create_plan("Replace college", sample_analysis())
+
+    assert secret_document_text not in caplog.text
+    assert "provider_error_type=FakeApiError" in caplog.text
+

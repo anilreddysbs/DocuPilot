@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   DownloadCloud,
   FileText,
@@ -32,6 +32,27 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
 }
 
+const LOCAL_LOGOUT_KEY = "docupilot_local_logout";
+const LOCAL_AUTH_PENDING_KEY = "docupilot_auth_pending";
+
+function isLocallyLoggedOut(): boolean {
+  try {
+    return typeof window !== "undefined" && window.localStorage.getItem(LOCAL_LOGOUT_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function setLocallyLoggedOut(value: boolean): void {
+  try {
+    if (typeof window === "undefined") return;
+    if (value) window.localStorage.setItem(LOCAL_LOGOUT_KEY, "1");
+    else window.localStorage.removeItem(LOCAL_LOGOUT_KEY);
+  } catch {
+    // Authentication still locks the current UI state if storage is unavailable.
+  }
+}
+
 export function AppContent() {
   const [darkMode, setDarkMode] = useState(false);
   const [activeTab, setActiveTab] = useState<ActiveTab>("dashboard");
@@ -47,6 +68,7 @@ export function AppContent() {
   const [health, setHealth] = useState<HealthStatus | null>(null);
   const [config, setConfig] = useState<PublicConfig | null>(null);
   const [session, setSession] = useState<SessionStatus | null>(null);
+  const authRequestIdRef = useRef(0);
 
   const [documents, setDocuments] = useState<StoredDocumentRecord[]>([]);
   const [storageUsageBytes, setStorageUsageBytes] = useState<number | null>(null);
@@ -76,6 +98,29 @@ export function AppContent() {
     };
   }, []);
 
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === LOCAL_LOGOUT_KEY && event.newValue === "1") {
+        authRequestIdRef.current += 1;
+        setSession({ authenticated: false, expires_at: null, environment: "production" });
+        setAuthSubmitting(window.localStorage.getItem(LOCAL_AUTH_PENDING_KEY) === "logout");
+      }
+      if (event.key === LOCAL_LOGOUT_KEY && event.newValue === null) {
+        const requestId = ++authRequestIdRef.current;
+        void apiClient.getSession().then((nextSession) => {
+          if (requestId === authRequestIdRef.current && !isLocallyLoggedOut()) {
+            setSession(nextSession);
+          }
+        }).catch(() => undefined);
+      }
+      if (event.key === LOCAL_AUTH_PENDING_KEY) {
+        setAuthSubmitting(event.newValue === "logout");
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
+
   const refreshStorageStats = useCallback(async () => {
     const est = await estimateStorageUsage().catch(() => null);
     setStorageUsageBytes(est ? est.usedBytes : null);
@@ -99,7 +144,15 @@ export function AppContent() {
       ]);
       setHealth(healthRes);
       setConfig(configRes);
-      setSession(sessionRes);
+      setSession(
+        isLocallyLoggedOut()
+          ? {
+              authenticated: false,
+              expires_at: null,
+              environment: sessionRes.environment,
+            }
+          : sessionRes
+      );
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Failed to connect to backend.";
       setGlobalError(msg);
@@ -113,26 +166,49 @@ export function AppContent() {
   }, [loadBootstrap]);
 
   const handleLogin = async (password: string) => {
+    if (window.localStorage.getItem(LOCAL_AUTH_PENDING_KEY) === "logout") {
+      setAuthError("Please wait for sign-out to finish before signing in again.");
+      return;
+    }
+    const requestId = ++authRequestIdRef.current;
     setAuthSubmitting(true);
     setAuthError(null);
     try {
       const nextSession = await apiClient.login(password);
+      if (requestId !== authRequestIdRef.current) return;
+      setLocallyLoggedOut(false);
       setSession(nextSession);
     } catch (err) {
+      if (requestId !== authRequestIdRef.current) return;
       const msg = err instanceof ApiClientError ? err.message : "Login failed.";
       setAuthError(msg);
     } finally {
-      setAuthSubmitting(false);
+      if (requestId === authRequestIdRef.current) setAuthSubmitting(false);
     }
   };
 
   const handleLogout = async () => {
+    if (window.localStorage.getItem(LOCAL_AUTH_PENDING_KEY) === "logout") return;
+    const requestId = ++authRequestIdRef.current;
+    window.localStorage.setItem(LOCAL_AUTH_PENDING_KEY, "logout");
+    setAuthSubmitting(true);
+    setLocallyLoggedOut(true);
+    setSession({
+      authenticated: false,
+      expires_at: null,
+      environment: session?.environment ?? "production",
+    });
+    setAuthError(null);
     try {
       const nextSession = await apiClient.logout();
-      setSession(nextSession);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : "Logout failed.";
-      setGlobalError(msg);
+      if (requestId === authRequestIdRef.current) setSession(nextSession);
+    } catch {
+      if (requestId === authRequestIdRef.current) {
+        setAuthError("Signed out on this device. The server session will be cleared when you reconnect.");
+      }
+    } finally {
+      window.localStorage.removeItem(LOCAL_AUTH_PENDING_KEY);
+      if (requestId === authRequestIdRef.current) setAuthSubmitting(false);
     }
   };
 
@@ -215,7 +291,9 @@ export function AppContent() {
     const updatedList = await listDocumentRecords();
     setDocuments(updatedList);
     await refreshStorageStats();
-    setActiveDocumentId(updated.documentId);
+    if (activeDocumentId === updated.documentId) {
+      setActiveDocumentId(updated.documentId);
+    }
   };
 
   const handleInstallPwa = async () => {
@@ -251,11 +329,11 @@ export function AppContent() {
     );
   }
 
-  if (!session?.authenticated && isOnline) {
+  if (!session?.authenticated) {
     return (
       <LoginPage
         config={config}
-        error={authError}
+        error={isOnline ? authError : "Connect to the internet to verify your session. Cached documents stay locked while offline."}
         submitting={authSubmitting}
         onLogin={handleLogin}
       />

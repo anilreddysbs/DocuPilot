@@ -118,6 +118,7 @@ class GeminiModelRegistry:
         self._discovery_status: str = "unconfigured"
         self._discovery_note: str = ""
         self._unavailable_reasons: dict[str, str] = {}
+        self._rate_limited_until: dict[str, float] = {}
         self._last_execution: ModelExecutionInfo | None = None
 
     def _resolve_discovery_client(self) -> ModelDiscoveryClientProtocol | None:
@@ -188,6 +189,7 @@ class GeminiModelRegistry:
         with self._lock:
             if clear_unavailable:
                 self._unavailable_reasons.clear()
+                self._rate_limited_until.clear()
 
             client = self._resolve_discovery_client()
             if client is None:
@@ -258,8 +260,17 @@ class GeminiModelRegistry:
         """Return ordered candidate model IDs for planner execution (without unavailable ones)."""
         eligible = self.get_eligible_models(force_refresh=False)
         with self._lock:
+            now = time.monotonic()
+            expired = [
+                model_id for model_id, until in self._rate_limited_until.items()
+                if until <= now
+            ]
+            for model_id in expired:
+                self._rate_limited_until.pop(model_id, None)
             usable = [
-                m.model_id for m in eligible if m.model_id not in self._unavailable_reasons
+                m.model_id for m in eligible
+                if m.model_id not in self._unavailable_reasons
+                and m.model_id not in self._rate_limited_until
             ]
             if usable:
                 return usable if self._settings.gemini_auto_fallback else usable[:1]
@@ -270,6 +281,7 @@ class GeminiModelRegistry:
                 if (
                     primary in set(self._settings.gemini_allowed_models_list)
                     and primary not in self._unavailable_reasons
+                    and primary not in self._rate_limited_until
                 ):
                     return [primary]
 
@@ -288,6 +300,12 @@ class GeminiModelRegistry:
                 )
                 for m in self._cached_models
             ]
+
+    def mark_model_rate_limited(self, model_id: str, cooldown_seconds: int = 60) -> None:
+        """Temporarily skip a model after a model-specific 429 without disabling it forever."""
+        norm_id = normalize_model_id(model_id)
+        with self._lock:
+            self._rate_limited_until[norm_id] = time.monotonic() + max(1, cooldown_seconds)
 
     def record_execution(self, execution: ModelExecutionInfo) -> None:
         """Record the latest execution outcome for diagnostics and /api/ai/status."""

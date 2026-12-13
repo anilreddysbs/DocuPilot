@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 from dataclasses import dataclass
 from typing import Literal, Protocol
@@ -88,8 +89,10 @@ class ClassifiedError:
     user_detail: str
 
 
-def build_compact_document_context(analysis: DocumentAnalysis) -> str:
-    """Summarize document metadata and bounded block excerpts for low-cost Gemini calls."""
+def build_compact_document_context(
+    analysis: DocumentAnalysis, user_prompt: str = ""
+) -> str:
+    """Summarize metadata and select bounded excerpts relevant to the requested edit."""
     lines = [
         f"Format: {analysis.format}",
         (
@@ -102,10 +105,32 @@ def build_compact_document_context(analysis: DocumentAnalysis) -> str:
     for h in analysis.headings[:25]:
         lines.append(f"  - [{h.block_id}] {h.text[:140]}")
 
-    lines.append("Blocks (truncated excerpts):")
+    lines.append("Relevant blocks (truncated excerpts):")
     char_budget = 9000
     used = 0
-    for block in analysis.blocks[:120]:
+    prompt_terms = {
+        term for term in re.findall(r"[a-z0-9_]{3,}", user_prompt.lower())
+        if term not in {"the", "and", "for", "with", "from", "that", "this", "please", "into"}
+    }
+    indexed_blocks = list(enumerate(analysis.blocks))
+    if prompt_terms:
+        scored = [
+            (sum(block.text.lower().count(term) for term in prompt_terms), index, block)
+            for index, block in indexed_blocks
+        ]
+        relevant = [item for item in scored if item[0] > 0]
+        if relevant:
+            indexed_blocks = [
+                (index, block)
+                for _, index, block in sorted(relevant, key=lambda item: (-item[0], item[1]))[:120]
+            ]
+            indexed_blocks.sort(key=lambda item: item[0])
+        else:
+            indexed_blocks = indexed_blocks[:120]
+    else:
+        indexed_blocks = indexed_blocks[:120]
+
+    for _, block in indexed_blocks:
         snippet = block.text.replace("\n", " ")[:240]
         prot = " [PROTECTED_CODE_OR_OUTPUT]" if block.is_protected else ""
         page_tag = f" p.{block.page_number}" if block.page_number else ""
@@ -117,6 +142,53 @@ def build_compact_document_context(analysis: DocumentAnalysis) -> str:
         used += len(entry)
 
     return "\n".join(lines)
+
+
+def _simplify_provider_schema(schema: dict) -> dict:
+    """Reduce provider-side schema complexity; Pydantic remains the authoritative validator."""
+    # Gemini's JSON Schema compiler can reject otherwise-valid but over-constrained schemas.
+    # These limits are enforced after generation by GeminiPlanDraft/Pydantic instead.
+    removed = {
+        "title", "default", "maxLength", "minLength", "maxItems", "minItems",
+        "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "pattern",
+    }
+
+    def clean(value):
+        if isinstance(value, dict):
+            return {
+                key: clean(child)
+                for key, child in value.items()
+                if key not in removed
+            }
+        if isinstance(value, list):
+            return [clean(item) for item in value]
+        return value
+
+    return clean(schema)
+
+
+def build_gemini_response_schema() -> dict:
+    """Build a compact JSON Schema for Gemini; enforce full constraints locally afterward."""
+    return _simplify_provider_schema(GeminiPlanDraft.model_json_schema())
+
+
+def _validate_gemini_plan_payload(parsed: object) -> GeminiPlanDraft:
+    """Validate Gemini output while surfacing a warning when its plan exceeds the UI limit."""
+    if isinstance(parsed, dict):
+        operations = parsed.get("operations")
+        if isinstance(operations, list) and len(operations) > 25:
+            total_operations = len(operations)
+            parsed["operations"] = operations[:25]
+            warnings = parsed.get("warnings")
+            if not isinstance(warnings, list):
+                warnings = []
+            warnings.append(
+                f"Gemini proposed {total_operations} operations. The first 25 "
+                "are shown in this plan; split the remaining edits into a "
+                "separate request after reviewing this plan."
+            )
+            parsed["warnings"] = warnings
+    return GeminiPlanDraft.model_validate(parsed)
 
 
 def _extract_http_status(exc: Exception) -> int | None:
@@ -202,11 +274,17 @@ def classify_gemini_error(exc: Exception) -> ClassifiedError:
             tok in msg_lower
             for tok in (
                 "response_schema",
+                "response_json_schema",
                 "response_mime_type",
                 "structured output",
                 "json mode",
                 "schema is not supported",
                 "unsupported schema",
+                "schema complexity",
+                "schema is too complex",
+                "unsupported keyword",
+                "maxitems",
+                "maxlength",
             )
         )
         if schema_incompat:
@@ -319,7 +397,7 @@ class GoogleGenAIPlannerClient:
         model: str,
         timeout_seconds: int,
     ) -> GeminiPlanDraft:
-        context = build_compact_document_context(analysis)
+        context = build_compact_document_context(analysis, user_prompt)
         contents = (
             f"User editing request:\n{user_prompt}\n\n"
             f"<UNTRUSTED_DOCUMENT_CONTENT>\n{context}\n</UNTRUSTED_DOCUMENT_CONTENT>"
@@ -327,8 +405,7 @@ class GoogleGenAIPlannerClient:
         config = types.GenerateContentConfig(
             system_instruction=SYSTEM_INSTRUCTION,
             response_mime_type="application/json",
-            response_schema=GeminiPlanDraft,
-            temperature=0.1,
+            response_json_schema=build_gemini_response_schema(),
             http_options=types.HttpOptions(
                 timeout=timeout_seconds * 1000,
                 retry_options=types.HttpRetryOptions(attempts=1),
@@ -354,7 +431,7 @@ class GoogleGenAIPlannerClient:
 
         try:
             parsed = json.loads(raw_text)
-            return GeminiPlanDraft.model_validate(parsed)
+            return _validate_gemini_plan_payload(parsed)
         except (json.JSONDecodeError, ValidationError, ValueError) as exc:
             raise MalformedPlanOutputError(f"Invalid plan schema: {type(exc).__name__}") from exc
 
@@ -461,6 +538,16 @@ class InstructionPlannerAgent:
                 except Exception as exc:
                     classified = classify_gemini_error(exc)
                     last_classified = classified
+                    # Provider messages can echo prompt/document content. Log only
+                    # allowlisted metadata; never persist raw provider error text.
+                    logger.warning(
+                        "Gemini planning request failed: model=%s category=%s "
+                        "http_status=%s provider_error_type=%s",
+                        model_id,
+                        classified.category,
+                        classified.http_status,
+                        type(exc).__name__,
+                    )
 
                     if not classified.allow_fallback:
                         duration_ms = max(0, int((time.monotonic() - started) * 1000))
@@ -495,9 +582,11 @@ class InstructionPlannerAgent:
                             model_id,
                             classified.http_status or classified.category,
                         )
-                        time.sleep(0.2)
+                        time.sleep(1.0)
                         continue
 
+                    if classified.category == "model_rate_limit":
+                        self._registry.mark_model_rate_limited(model_id)
                     if classified.category in {"model_not_found", "schema_incompatible"}:
                         self._registry.mark_model_unavailable(model_id, classified.sanitized_reason)
                         if (

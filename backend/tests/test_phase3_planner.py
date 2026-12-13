@@ -19,7 +19,7 @@ def sample_analysis(fmt: str = "docx", is_scanned: bool = False) -> DocumentAnal
         filename=f"lab_manual.{fmt}",
         format=fmt,  # type: ignore[arg-type]
         file_size_bytes=2048,
-        sha256="abc123",
+        sha256="b" * 64,
         page_count=2,
         is_searchable=not is_scanned,
         is_scanned=is_scanned,

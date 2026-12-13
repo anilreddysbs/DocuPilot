@@ -77,6 +77,7 @@ def test_docx_multi_run_table_header_footer_formatting_and_code_protection():
         plan_id="plan-1",
         document_id="doc-1",
         document_format="docx",
+        source_sha256=hashlib.sha256(orig_bytes).hexdigest(),
         summary="Update college name, fix spelling, update table cell, bold headings, set margins",
         operations=[
             EditOperation(
@@ -118,6 +119,16 @@ def test_docx_multi_run_table_header_footer_formatting_and_code_protection():
                 ),
             ),
             EditOperation(
+                operation_id="op-protected-code",
+                operation_type="replace_text",
+                description="Attempt to replace protected code text",
+                target_scope="block",
+                target_block_id="doc-p-3",
+                old_text="Old Institute of Technology",
+                new_text="Should Not Change",
+                protect_code_and_outputs=True,
+            ),
+            EditOperation(
                 operation_id="op-margins",
                 operation_type="set_page_margins",
                 description="Set 1.0 inch margins",
@@ -153,6 +164,7 @@ def test_docx_multi_run_table_header_footer_formatting_and_code_protection():
     assert payload["qa_report"]["passed"] is True
     assert payload["qa_report"]["protected_sections_intact"] is True
     assert payload["qa_report"]["operations_applied"] == 5
+    assert payload["qa_report"]["operations_skipped"] == 1
     assert payload["qa_report"]["original_sha256"] == orig_sha
     assert payload["qa_report"]["revised_sha256"] != orig_sha
 
@@ -196,6 +208,7 @@ def test_apply_edits_requires_at_least_one_approved_operation():
         plan_id="plan-empty",
         document_id="doc-1",
         document_format="docx",
+        source_sha256=hashlib.sha256(orig_bytes).hexdigest(),
         summary="Test",
         operations=[
             EditOperation(
@@ -227,3 +240,115 @@ def test_apply_edits_requires_at_least_one_approved_operation():
         )
         assert resp.status_code == 400
         assert "Approval is required" in resp.json()["detail"]
+
+
+
+def test_stale_edit_plan_is_rejected_for_a_different_document_revision():
+    original_bytes = build_complex_lab_docx()
+    other_doc = Document(io.BytesIO(original_bytes))
+    other_doc.add_paragraph("A newer revision")
+    other_buffer = io.BytesIO()
+    other_doc.save(other_buffer)
+    newer_bytes = other_buffer.getvalue()
+
+    plan = EditPlan(
+        plan_id="stale-plan",
+        document_id="doc-1",
+        document_format="docx",
+        source_sha256=hashlib.sha256(original_bytes).hexdigest(),
+        summary="Update a heading",
+        operations=[
+            EditOperation(
+                operation_id="op-1",
+                operation_type="replace_text",
+                description="Replace a word",
+                old_text="Sorting",
+                new_text="Ordering",
+            )
+        ],
+        protected_sections_note="Protected.",
+        model_used="test-model",
+    )
+
+    with make_authed_client() as client:
+        response = client.post(
+            "/api/edits/apply",
+            files={
+                "file": (
+                    "lab_manual.docx",
+                    newer_bytes,
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                )
+            },
+            data={
+                "plan_json": plan.model_dump_json(),
+                "approved_operation_ids_json": json.dumps(["op-1"]),
+            },
+        )
+
+    assert response.status_code == 409
+    assert "different document revision" in response.json()["detail"]
+
+
+
+def test_header_footer_replacement_clears_stale_extra_paragraphs():
+    doc = Document()
+    section = doc.sections[0]
+    section.header.paragraphs[0].text = "Old Header"
+    section.header.add_paragraph("Old Header continuation")
+    section.footer.paragraphs[0].text = "Old Footer"
+    section.footer.add_paragraph("Old Footer continuation")
+    buffer = io.BytesIO()
+    doc.save(buffer)
+    original = buffer.getvalue()
+
+    plan = EditPlan(
+        plan_id="header-footer-plan",
+        document_id="header-footer-doc",
+        document_format="docx",
+        source_sha256=hashlib.sha256(original).hexdigest(),
+        summary="Replace header and footer",
+        operations=[
+            EditOperation(
+                operation_id="header",
+                operation_type="edit_header_footer",
+                description="Replace header content",
+                target_scope="headers",
+                new_text="New Header",
+            ),
+            EditOperation(
+                operation_id="footer",
+                operation_type="edit_header_footer",
+                description="Replace footer content",
+                target_scope="footers",
+                new_text="New Footer",
+            ),
+        ],
+        protected_sections_note="Protected.",
+        model_used="test-model",
+    )
+
+    with make_authed_client() as client:
+        response = client.post(
+            "/api/edits/apply",
+            files={
+                "file": (
+                    "manual.docx",
+                    original,
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                )
+            },
+            data={
+                "plan_json": plan.model_dump_json(),
+                "approved_operation_ids_json": json.dumps(["header", "footer"]),
+            },
+        )
+
+    assert response.status_code == 200
+    revised = Document(io.BytesIO(base64.b64decode(response.json()["file_base64"])))
+    header_text = "\\n".join(p.text for p in revised.sections[0].header.paragraphs)
+    footer_text = "\\n".join(p.text for p in revised.sections[0].footer.paragraphs)
+    assert "New Header" in header_text
+    assert "Old Header continuation" not in header_text
+    assert "New Footer" in footer_text
+    assert "Old Footer continuation" not in footer_text

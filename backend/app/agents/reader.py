@@ -121,24 +121,38 @@ class DocumentReaderAgent:
             )
             for p_idx, para in enumerate(section.header.paragraphs):
                 if para.text.strip():
+                    style_name = para.style.name if para.style else None
+                    font_names = {r.font.name for r in para.runs if r.font and r.font.name}
+                    is_protected, protection_reason = _detect_protected_block(
+                        para.text, style_name, font_names
+                    )
                     blocks.append(
                         TextBlock(
                             block_id=f"doc-s{s_idx}-h-p{p_idx}",
                             kind="header",
                             text=para.text,
                             style_name=para.style.name if para.style else None,
+                            is_protected=is_protected,
+                            protection_reason=protection_reason,
                             section_index=s_idx,
                             paragraph_index=p_idx,
                         )
                     )
             for p_idx, para in enumerate(section.footer.paragraphs):
                 if para.text.strip():
+                    style_name = para.style.name if para.style else None
+                    font_names = {r.font.name for r in para.runs if r.font and r.font.name}
+                    is_protected, protection_reason = _detect_protected_block(
+                        para.text, style_name, font_names
+                    )
                     blocks.append(
                         TextBlock(
                             block_id=f"doc-s{s_idx}-f-p{p_idx}",
                             kind="footer",
                             text=para.text,
                             style_name=para.style.name if para.style else None,
+                            is_protected=is_protected,
+                            protection_reason=protection_reason,
                             section_index=s_idx,
                             paragraph_index=p_idx,
                         )
@@ -205,6 +219,11 @@ class DocumentReaderAgent:
                     preview_rows=preview_rows,
                 )
             )
+            if any(cell.tables for row in table.rows for cell in row.cells):
+                warnings.append(
+                    f"Table {t_idx + 1} contains nested tables. Nested table content is not "
+                    "fully editable yet; review those cells manually before exporting."
+                )
 
         all_text = "\n".join(b.text for b in blocks)
         words = len(all_text.split())

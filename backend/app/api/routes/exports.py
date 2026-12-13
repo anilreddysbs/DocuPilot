@@ -10,6 +10,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel
 
 from app.agents.exporter import ExportAgent, ExportResult
+from app.agents.reader import DocumentReaderAgent
 from app.core.config import Settings, get_settings
 from app.core.security import SessionPayload, require_authenticated_session
 from app.schemas.document import DocumentFormat
@@ -42,6 +43,13 @@ async def convert_document_endpoint(
     source_fmt = detect_expected_format(safe_name, file.content_type)
     content = await read_bounded_upload(file, settings.max_upload_bytes)
     validate_file_signature_and_structure(content, source_fmt)
+    await anyio.to_thread.run_sync(
+        DocumentReaderAgent().analyze_bytes,
+        content,
+        safe_name,
+        source_fmt,
+        settings.max_document_pages,
+    )
 
     agent = ExportAgent()
     out_bytes, export_meta = await anyio.to_thread.run_sync(
@@ -70,6 +78,13 @@ async def download_exported_document(
     source_fmt = detect_expected_format(safe_name, file.content_type)
     content = await read_bounded_upload(file, settings.max_upload_bytes)
     validate_file_signature_and_structure(content, source_fmt)
+    await anyio.to_thread.run_sync(
+        DocumentReaderAgent().analyze_bytes,
+        content,
+        safe_name,
+        source_fmt,
+        settings.max_document_pages,
+    )
 
     agent = ExportAgent()
     out_bytes, export_meta = await anyio.to_thread.run_sync(

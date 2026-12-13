@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 import fitz
 
 from app.agents.reader import _detect_protected_block
@@ -50,21 +52,50 @@ def apply_pdf_operations(
         total_chars = sum(
             len(pdf.load_page(i).get_text("text").strip()) for i in range(pdf.page_count)
         )
-        if total_chars < 15:
-            for op in operations:
-                outcomes.append(
-                    OperationOutcome(
-                        operation_id=op.operation_id,
-                        operation_type=op.operation_type,
-                        status="failed",
-                        message="Scanned/image-only PDF has no selectable text; OCR is required.",
-                    )
+        # Resolve all text edits against the original page numbering and block IDs.
+        # Page removal/reordering remains safe and supported for scanned PDFs.
+        # before any remove/reorder operation changes the page sequence.
+        ordered_operations = [
+            op for op in operations if op.operation_type == "replace_text"
+        ] + [op for op in operations if op.operation_type != "replace_text"]
+        resolved_block_targets: dict[str, tuple[int, fitz.Rect]] = {}
+        for op in ordered_operations:
+            if op.operation_type != "replace_text" or not op.target_block_id:
+                continue
+            match = re.fullmatch(r"pdf-p(\d+)-b(\d+)", op.target_block_id)
+            if not match:
+                continue
+            page_number, block_index = int(match.group(1)), int(match.group(2))
+            if not 1 <= page_number <= pdf.page_count:
+                continue
+            source_page = pdf.load_page(page_number - 1)
+            source_blocks = [
+                block for block in source_page.get_text("blocks")
+                if len(block) >= 7 and block[6] == 0 and str(block[4]).strip()
+            ]
+            if 0 <= block_index < len(source_blocks):
+                resolved_block_targets[op.operation_id] = (
+                    page_number - 1,
+                    fitz.Rect(source_blocks[block_index][:4]),
                 )
-            return pdf_bytes, outcomes
-
-        for op in operations:
+        for op in ordered_operations:
             if op.operation_type == "replace_text":
-                outcomes.append(_apply_pdf_replace(pdf, op))
+                if total_chars < 15:
+                    outcomes.append(
+                        OperationOutcome(
+                            operation_id=op.operation_id,
+                            operation_type=op.operation_type,
+                            status="failed",
+                            message=(
+                                "Scanned/image-only PDF has no selectable text; "
+                                "OCR is required for text replacement."
+                            ),
+                        )
+                    )
+                else:
+                    outcomes.append(
+                        _apply_pdf_replace(pdf, op, resolved_block_targets.get(op.operation_id))
+                    )
             elif op.operation_type == "pdf_remove_pages":
                 outcomes.append(_apply_pdf_remove_pages(pdf, op))
             elif op.operation_type == "pdf_reorder_pages":
@@ -87,7 +118,11 @@ def apply_pdf_operations(
         pdf.close()
 
 
-def _apply_pdf_replace(pdf: fitz.Document, op: EditOperation) -> OperationOutcome:
+def _apply_pdf_replace(
+    pdf: fitz.Document,
+    op: EditOperation,
+    resolved_target: tuple[int, fitz.Rect] | None = None,
+) -> OperationOutcome:
     if not op.old_text or op.new_text is None:
         return OperationOutcome(
             operation_id=op.operation_id,
@@ -95,17 +130,100 @@ def _apply_pdf_replace(pdf: fitz.Document, op: EditOperation) -> OperationOutcom
             status="failed",
             message="replace_text requires both old_text and new_text.",
         )
+    try:
+        op.new_text.encode("cp1252")
+    except UnicodeEncodeError:
+        return OperationOutcome(
+            operation_id=op.operation_id,
+            operation_type=op.operation_type,
+            status="failed",
+            message=(
+                "This PDF replacement contains characters that the built-in PDF font "
+                "cannot render safely. Convert to DOCX before making this edit."
+            ),
+        )
 
     matches_to_apply: list[tuple[int, fitz.Rect, float]] = []
-    page_indices = (
-        [op.page_number - 1]
-        if op.page_number is not None and 1 <= op.page_number <= pdf.page_count
-        else list(range(pdf.page_count))
-    )
-
+    if op.page_number is not None and not 1 <= op.page_number <= pdf.page_count:
+        return OperationOutcome(
+            operation_id=op.operation_id,
+            operation_type=op.operation_type,
+            status="failed",
+            message=f"Page number {op.page_number} is out of range (1..{pdf.page_count}).",
+        )
+    if op.target_scope == "page" and op.page_number is None:
+        return OperationOutcome(
+            operation_id=op.operation_id,
+            operation_type=op.operation_type,
+            status="failed",
+            message="A page-scoped PDF replacement requires page_number.",
+        )
+    if op.target_scope not in {"all", "body", "page", "block"}:
+        return OperationOutcome(
+            operation_id=op.operation_id,
+            operation_type=op.operation_type,
+            status="failed",
+            message=f"PDF replacement scope '{op.target_scope}' is not supported safely.",
+        )
+    if op.target_scope == "block" and not op.target_block_id:
+        return OperationOutcome(
+            operation_id=op.operation_id,
+            operation_type=op.operation_type,
+            status="failed",
+            message="A block-scoped PDF replacement requires target_block_id.",
+        )
+    block_match = re.fullmatch(r"pdf-p(\d+)-b(\d+)", op.target_block_id or "")
+    target_block = (int(block_match.group(1)), int(block_match.group(2))) if block_match else None
+    if op.target_block_id and target_block is None:
+        return OperationOutcome(
+            operation_id=op.operation_id,
+            operation_type=op.operation_type,
+            status="failed",
+            message=f"Unsupported PDF target block ID: {op.target_block_id}.",
+        )
+    if target_block and target_block[0] < 1:
+        return OperationOutcome(
+            operation_id=op.operation_id,
+            operation_type=op.operation_type,
+            status="failed",
+            message="PDF target page numbers are 1-based; page 0 is invalid.",
+        )
+    if target_block and target_block[0] > pdf.page_count:
+        return OperationOutcome(
+            operation_id=op.operation_id,
+            operation_type=op.operation_type,
+            status="failed",
+            message="The requested PDF target page no longer exists.",
+        )
+    if target_block and op.page_number and target_block[0] != op.page_number:
+        return OperationOutcome(
+            operation_id=op.operation_id,
+            operation_type=op.operation_type,
+            status="failed",
+            message="The target block and page number refer to different pages.",
+        )
+    selected_page = op.page_number or (target_block[0] if target_block else None)
+    if resolved_target is not None:
+        page_indices = [resolved_target[0]]
+    else:
+        page_indices = [selected_page - 1] if selected_page else list(range(pdf.page_count))
     for page_idx in page_indices:
         page = pdf.load_page(page_idx)
-        rects = page.search_for(op.old_text)
+        clip = resolved_target[1] if resolved_target is not None else None
+        if target_block and resolved_target is None:
+            text_blocks = [
+                b for b in page.get_text("blocks")
+                if len(b) >= 7 and b[6] == 0 and str(b[4]).strip()
+            ]
+            if target_block[1] >= len(text_blocks):
+                return OperationOutcome(
+                    operation_id=op.operation_id,
+                    operation_type=op.operation_type,
+                    status="failed",
+                    message="The requested PDF text block no longer exists in this revision.",
+                )
+            clip = fitz.Rect(text_blocks[target_block[1]][:4])
+        rects = page.search_for(op.old_text, clip=clip) if clip else page.search_for(op.old_text)
         for rect in rects:
             if op.protect_code_and_outputs and _rect_intersects_protected_block(page, rect):
                 continue

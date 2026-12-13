@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Columns2, Download, Eye, FileDiff, FileText, Sparkles } from "lucide-react";
 import { AiStatusCard } from "../components/AiStatusCard";
 import { DiffViewer } from "../components/DiffViewer";
@@ -10,6 +10,7 @@ import { PromptPlanner } from "../components/PromptPlanner";
 import { RevisionHistoryPanel } from "../components/RevisionHistoryPanel";
 import { Badge, Button, Card } from "../components/ui";
 import { apiClient, base64ToBlob } from "../services/api";
+import { getDocumentRecord } from "../services/storage";
 import type { PublicConfig } from "../types/api";
 import type { DocumentFormat, RevisionRecord, StoredDocumentRecord } from "../types/document";
 import type { AIStatusResponse, EditPlan } from "../types/plan";
@@ -48,6 +49,10 @@ export function WorkspacePage({
   const [lastPrompt, setLastPrompt] = useState("");
   const [mobileTab, setMobileTab] = useState<MobilePreviewTab>("updated");
   const [sideBySide, setSideBySide] = useState(true);
+  const activeSourceKeyRef = useRef("");
+  activeSourceKeyRef.current = activeDocument
+    ? `${activeDocument.documentId}:${activeDocument.activeRevisionId}`
+    : "";
 
   useEffect(() => {
     let active = true;
@@ -63,6 +68,12 @@ export function WorkspacePage({
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    setPlan(null);
+    setPlanError(null);
+    setLastPrompt("");
+  }, [activeDocument?.documentId, activeDocument?.activeRevisionId]);
 
   const handleRefreshAiModels = async () => {
     setAiRefreshing(true);
@@ -115,21 +126,33 @@ export function WorkspacePage({
     setPlanError(null);
     setActionError(null);
     setLastPrompt(prompt);
+    const sourceKey = activeSourceKeyRef.current;
     try {
       const nextPlan = await apiClient.generatePlan(prompt, activeAnalysis);
+      if (activeSourceKeyRef.current !== sourceKey) return;
       setPlan(nextPlan);
       const updatedStatus = await apiClient.getAiStatus().catch(() => null);
-      if (updatedStatus) setAiStatus(updatedStatus);
+      if (activeSourceKeyRef.current === sourceKey && updatedStatus) setAiStatus(updatedStatus);
     } catch (err) {
+      if (activeSourceKeyRef.current !== sourceKey) return;
       setPlanError(err instanceof Error ? err.message : "Failed to generate edit plan.");
       const updatedStatus = await apiClient.getAiStatus().catch(() => null);
-      if (updatedStatus) setAiStatus(updatedStatus);
+      if (activeSourceKeyRef.current === sourceKey && updatedStatus) setAiStatus(updatedStatus);
     } finally {
       setPlanning(false);
     }
   };
 
   const handleApplyApproved = async (approvedPlan: EditPlan, approvedIds: string[]) => {
+    if (
+      approvedPlan.document_id !== activeDocument.documentId ||
+      approvedPlan.document_format !== activeDocument.format ||
+      approvedPlan.source_sha256 !== activeAnalysis.sha256
+    ) {
+      setPlan(null);
+      setActionError("This plan belongs to a different document revision. Generate a fresh plan before applying.");
+      return;
+    }
     setApplying(true);
     setActionError(null);
     setActionMessage(null);
@@ -140,9 +163,13 @@ export function WorkspacePage({
         approvedPlan,
         approvedIds
       );
+      const latestDocument = await getDocumentRecord(activeDocument.documentId);
+      if (!latestDocument) {
+        throw new Error("This document was deleted while the edit was running. The result was not saved.");
+      }
       const nextBlob = base64ToBlob(res.file_base64, res.mime_type);
-      const maxNum = activeDocument.revisions.reduce(
-        (acc, r) => Math.max(acc, r.revisionNumber),
+      const maxNum = latestDocument.revisions.reduce(
+        (acc, revision) => Math.max(acc, revision.revisionNumber),
         0
       );
       const nextNum = maxNum + 1;
@@ -167,13 +194,18 @@ export function WorkspacePage({
         warnings: res.qa_report.warnings,
       };
 
-      await onUpdateDocument({
-        ...activeDocument,
+      const selectionChangedWhileApplying =
+        latestDocument.activeRevisionId !== activeDocument.activeRevisionId;
+      const updatedDocument: StoredDocumentRecord = {
+        ...latestDocument,
         updatedAt: new Date().toISOString(),
-        analysis: res.analysis,
-        revisions: [...activeDocument.revisions, newRevision],
-        activeRevisionId: nextRevId,
-      });
+        analysis: selectionChangedWhileApplying ? latestDocument.analysis : res.analysis,
+        revisions: [...latestDocument.revisions, newRevision],
+        activeRevisionId: selectionChangedWhileApplying
+          ? latestDocument.activeRevisionId
+          : nextRevId,
+      };
+      await onUpdateDocument(updatedDocument);
 
       setPlan(null);
       setMobileTab("updated");

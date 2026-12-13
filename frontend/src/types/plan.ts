@@ -118,6 +118,7 @@ export interface EditPlan {
   plan_id: string;
   document_id: string;
   document_format: DocumentFormat;
+  source_sha256?: string | null;
   summary: string;
   operations: EditOperation[];
   unsupported_operations: UnsupportedOperationNote[];
