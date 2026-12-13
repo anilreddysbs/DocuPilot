@@ -5,6 +5,9 @@ from __future__ import annotations
 import json
 from types import SimpleNamespace
 
+import pytest
+from pydantic import ValidationError
+
 from fastapi.testclient import TestClient
 
 from app.agents.planner import InstructionPlannerAgent, MalformedPlanOutputError
@@ -516,7 +519,7 @@ def test_gemini_response_schema_is_simplified_and_keeps_local_validation():
 
     # Full limits and operation allowlists remain enforced by Pydantic after generation.
     assert GeminiPlanDraft.model_fields["operations"].metadata
-    with __import__("pytest").raises(Exception):
+    with pytest.raises(ValidationError):
         GeminiPlanDraft.model_validate(
             {
                 "summary": "Invalid operation",
