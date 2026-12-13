@@ -172,6 +172,25 @@ def build_gemini_response_schema() -> dict:
     return _simplify_provider_schema(GeminiPlanDraft.model_json_schema())
 
 
+def _validate_gemini_plan_payload(parsed: object) -> GeminiPlanDraft:
+    """Validate Gemini output while surfacing a warning when its plan exceeds the UI limit."""
+    if isinstance(parsed, dict):
+        operations = parsed.get("operations")
+        if isinstance(operations, list) and len(operations) > 25:
+            total_operations = len(operations)
+            parsed["operations"] = operations[:25]
+            warnings = parsed.get("warnings")
+            if not isinstance(warnings, list):
+                warnings = []
+            warnings.append(
+                f"Gemini proposed {total_operations} operations. The first 25 "
+                "are shown in this plan; split the remaining edits into a "
+                "separate request after reviewing this plan."
+            )
+            parsed["warnings"] = warnings
+    return GeminiPlanDraft.model_validate(parsed)
+
+
 def _extract_http_status(exc: Exception) -> int | None:
     for attr in ("code", "status_code"):
         val = getattr(exc, attr, None)
@@ -412,21 +431,7 @@ class GoogleGenAIPlannerClient:
 
         try:
             parsed = json.loads(raw_text)
-            if isinstance(parsed, dict):
-                operations = parsed.get("operations")
-                if isinstance(operations, list) and len(operations) > 25:
-                    total_operations = len(operations)
-                    parsed["operations"] = operations[:25]
-                    warnings = parsed.get("warnings")
-                    if not isinstance(warnings, list):
-                        warnings = []
-                    warnings.append(
-                        f"Gemini proposed {total_operations} operations. The first 25 "
-                        "are shown in this plan; split the remaining edits into a "
-                        "separate request after reviewing this plan."
-                    )
-                    parsed["warnings"] = warnings
-            return GeminiPlanDraft.model_validate(parsed)
+            return _validate_gemini_plan_payload(parsed)
         except (json.JSONDecodeError, ValidationError, ValueError) as exc:
             raise MalformedPlanOutputError(f"Invalid plan schema: {type(exc).__name__}") from exc
 
