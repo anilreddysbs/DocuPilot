@@ -8,6 +8,7 @@ from collections import Counter
 
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
+
 from app.agents.reader import DocumentReaderAgent
 from app.schemas.document import DocumentAnalysis, DocumentFormat
 from app.schemas.execution import DiffChangeItem, OperationOutcome, QAReport
@@ -284,7 +285,6 @@ class DocumentQAAgent:
             )
 
         # Verify text edits in their intended target/scope, not just somewhere in the file.
-        rev_full_text = "\n".join(b.text for b in rev_analysis.blocks)
         outcome_map = {o.operation_id: o for o in outcomes}
         for op in approved_operations:
             outcome = outcome_map.get(op.operation_id)
