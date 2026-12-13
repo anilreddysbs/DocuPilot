@@ -121,18 +121,22 @@ class DocumentReaderAgent:
             )
             for p_idx, para in enumerate(section.header.paragraphs):
                 if para.text.strip():
+                    is_protected, protection_reason = _detect_protected_block(para.text, para.style.name if para.style else None, {r.font.name for r in para.runs if r.font and r.font.name})
                     blocks.append(
                         TextBlock(
                             block_id=f"doc-s{s_idx}-h-p{p_idx}",
                             kind="header",
                             text=para.text,
                             style_name=para.style.name if para.style else None,
+                            is_protected=is_protected,
+                            protection_reason=protection_reason,
                             section_index=s_idx,
                             paragraph_index=p_idx,
                         )
                     )
             for p_idx, para in enumerate(section.footer.paragraphs):
                 if para.text.strip():
+                    is_protected, protection_reason = _detect_protected_block(para.text, para.style.name if para.style else None, {r.font.name for r in para.runs if r.font and r.font.name})
                     blocks.append(
                         TextBlock(
                             block_id=f"doc-s{s_idx}-f-p{p_idx}",
