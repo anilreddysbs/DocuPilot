@@ -112,7 +112,7 @@ def test_pdf_safe_replacement_and_page_operations(tmp_path):
         assert "XYZ College" in p1_text
         # Protected code block kept original string
         assert "return 'ABC College'" in p1_text
-        assert "Footer: ABC College" in text
+        assert "Footer: ABC College" in p1_text
     finally:
         rev_pdf.close()
 
@@ -350,5 +350,6 @@ def test_pdf_block_scoped_replacement_does_not_touch_other_blocks(tmp_path):
         text = revised.load_page(0).get_text("text")
         assert "XYZ College" in text
         assert "return 'ABC College'" in text
+        assert "Footer: ABC College" in text
     finally:
         revised.close()
