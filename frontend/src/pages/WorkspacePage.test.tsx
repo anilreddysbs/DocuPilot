@@ -128,6 +128,7 @@ describe("WorkspacePage Phase 6 live preview and versioning", () => {
       plan_id: "plan-1",
       document_id: "doc-1",
       document_format: "docx",
+      source_sha256: "orig-sha",
       summary: "Replace Old College with New College",
       operations: [
         {
