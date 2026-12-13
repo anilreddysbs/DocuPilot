@@ -113,6 +113,13 @@ def _apply_pdf_replace(pdf: fitz.Document, op: EditOperation) -> OperationOutcom
             status="failed",
             message="A page-scoped PDF replacement requires page_number.",
         )
+    if op.target_scope not in {"all", "body", "page", "block"}:
+        return OperationOutcome(
+            operation_id=op.operation_id,
+            operation_type=op.operation_type,
+            status="failed",
+            message=f"PDF replacement scope '{op.target_scope}' is not supported safely.",
+        )
     if op.target_scope == "block" and not op.target_block_id:
         return OperationOutcome(
             operation_id=op.operation_id,
