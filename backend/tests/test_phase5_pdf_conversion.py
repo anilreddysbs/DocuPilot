@@ -14,8 +14,8 @@ from fastapi.testclient import TestClient
 
 from app.core.config import Settings
 from app.main import create_app
-from app.schemas.plan import EditOperation
-from app.services.pdf_editor import apply_pdf_operations, EditPlan
+from app.schemas.plan import EditOperation, EditPlan
+from app.services.pdf_editor import apply_pdf_operations
 
 
 def build_searchable_pdf_for_edits() -> bytes:
