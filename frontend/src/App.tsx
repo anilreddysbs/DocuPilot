@@ -32,6 +32,26 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
 }
 
+const LOCAL_LOGOUT_KEY = "docupilot_local_logout";
+
+function isLocallyLoggedOut(): boolean {
+  try {
+    return typeof window !== "undefined" && window.localStorage.getItem(LOCAL_LOGOUT_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function setLocallyLoggedOut(value: boolean): void {
+  try {
+    if (typeof window === "undefined") return;
+    if (value) window.localStorage.setItem(LOCAL_LOGOUT_KEY, "1");
+    else window.localStorage.removeItem(LOCAL_LOGOUT_KEY);
+  } catch {
+    // Authentication still locks the current UI state if storage is unavailable.
+  }
+}
+
 export function AppContent() {
   const [darkMode, setDarkMode] = useState(false);
   const [activeTab, setActiveTab] = useState<ActiveTab>("dashboard");
@@ -99,7 +119,15 @@ export function AppContent() {
       ]);
       setHealth(healthRes);
       setConfig(configRes);
-      setSession(sessionRes);
+      setSession(
+        isLocallyLoggedOut()
+          ? {
+              authenticated: false,
+              expires_at: null,
+              environment: sessionRes.environment,
+            }
+          : sessionRes
+      );
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Failed to connect to backend.";
       setGlobalError(msg);
@@ -117,6 +145,7 @@ export function AppContent() {
     setAuthError(null);
     try {
       const nextSession = await apiClient.login(password);
+      setLocallyLoggedOut(false);
       setSession(nextSession);
     } catch (err) {
       const msg = err instanceof ApiClientError ? err.message : "Login failed.";
@@ -127,12 +156,18 @@ export function AppContent() {
   };
 
   const handleLogout = async () => {
+    setLocallyLoggedOut(true);
+    setSession({
+      authenticated: false,
+      expires_at: null,
+      environment: session?.environment ?? "production",
+    });
+    setAuthError(null);
     try {
       const nextSession = await apiClient.logout();
       setSession(nextSession);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : "Logout failed.";
-      setGlobalError(msg);
+    } catch {
+      setAuthError("Signed out on this device. The server session will be cleared when you reconnect.");
     }
   };
 
