@@ -64,7 +64,12 @@ def apply_pdf_operations(
                 )
             return pdf_bytes, outcomes
 
-        for op in operations:
+        # Resolve all text edits against the original page numbering and block IDs
+        # before any remove/reorder operation changes the page sequence.
+        ordered_operations = [
+            op for op in operations if op.operation_type == "replace_text"
+        ] + [op for op in operations if op.operation_type != "replace_text"]
+        for op in ordered_operations:
             if op.operation_type == "replace_text":
                 outcomes.append(_apply_pdf_replace(pdf, op))
             elif op.operation_type == "pdf_remove_pages":
@@ -156,7 +161,10 @@ def _apply_pdf_replace(pdf: fitz.Document, op: EditOperation) -> OperationOutcom
         page = pdf.load_page(page_idx)
         clip = None
         if target_block:
-            text_blocks = [b for b in page.get_text("blocks") if len(b) >= 7 and b[6] == 0]
+            text_blocks = [
+                b for b in page.get_text("blocks")
+                if len(b) >= 7 and b[6] == 0 and str(b[4]).strip()
+            ]
             if target_block[1] >= len(text_blocks):
                 return OperationOutcome(
                     operation_id=op.operation_id,
