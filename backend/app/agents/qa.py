@@ -23,7 +23,7 @@ def _blocks_in_operation_scope(
 ) -> list:
     """Return extracted blocks that the operation was allowed to change."""
     blocks = analysis.blocks
-    if operation.target_block_id and analysis.format == "docx":
+    if operation.target_block_id and analysis.format in {"docx", "pdf"}:
         blocks = [b for b in blocks if b.block_id == operation.target_block_id]
     elif operation.table_index is not None:
         expected_id = (
@@ -322,7 +322,7 @@ class DocumentQAAgent:
                 target_block_id = (
                     f"doc-t-{op.table_index}-r-{op.row_index}-c-{op.col_index}"
                 )
-            if fmt == "docx" and target_block_id:
+            if fmt in {"docx", "pdf"} and target_block_id:
                 target_text = rev_by_id.get(target_block_id, "")
                 text_found = op.new_text is None or op.new_text in target_text
             else:
