@@ -7,6 +7,7 @@ from docx.document import Document as DocxDocument
 from app.schemas.execution import OperationOutcome
 from app.schemas.plan import EditOperation
 from app.services.docx_editor import (
+    is_paragraph_protected,
     iter_target_paragraphs,
     replace_text_preserving_runs,
     set_paragraph_text_preserving_style,
@@ -183,6 +184,8 @@ class ContentEditingAgent:
                         message="Table row or column index out of range.",
                     )
                 cell = table.rows[op.row_index].cells[op.col_index]
+                if op.protect_code_and_outputs and any(is_paragraph_protected(p) for p in cell.paragraphs):
+                    return OperationOutcome(operation_id=op.operation_id, operation_type=op.operation_type, status="skipped", message="Target table cell is protected as code or program output.")
                 if op.old_text:
                     total = sum(
                         replace_text_preserving_runs(p, op.old_text, op.new_text)
