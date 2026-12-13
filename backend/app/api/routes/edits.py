@@ -180,11 +180,24 @@ async def apply_approved_edits(
         )
         if not valid_ids:
             raise ValueError("approved_operation_ids_json must be a JSON array of strings.")
+        operation_ids = [op.operation_id for op in plan.operations]
+        if len(operation_ids) != len(set(operation_ids)):
+            raise ValueError("Edit plan contains duplicate operation IDs.")
+        if len(approved_ids_raw) != len(set(approved_ids_raw)):
+            raise ValueError("Approval list contains duplicate operation IDs.")
+        if set(approved_ids_raw) - set(operation_ids):
+            raise ValueError("Approval list contains operation IDs that are not in this plan.")
     except Exception as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Invalid edit plan payload: {exc}",
         ) from exc
+
+    actual_sha256 = hashlib.sha256(content).hexdigest()
+    if plan.document_format != fmt:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="The edit plan format does not match the uploaded document.")
+    if not plan.source_sha256 or plan.source_sha256 != actual_sha256:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This edit plan belongs to a different document revision. Generate a fresh plan before applying edits.")
 
     runner = _execute_docx_sync if fmt == "docx" else _execute_pdf_sync
     return await anyio.to_thread.run_sync(
