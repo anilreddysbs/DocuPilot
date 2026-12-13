@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import hashlib
+import io
 from collections import Counter
 
+from docx import Document
+from docx.enum.text import WD_ALIGN_PARAGRAPH
 from app.agents.reader import DocumentReaderAgent
 from app.schemas.document import DocumentAnalysis, DocumentFormat
 from app.schemas.execution import DiffChangeItem, OperationOutcome, QAReport
 from app.schemas.plan import EditOperation
+from app.services.docx_editor import iter_target_paragraphs
 
 
 def _blocks_in_operation_scope(
@@ -44,6 +48,138 @@ def _blocks_in_operation_scope(
     if operation.protect_code_and_outputs:
         blocks = [b for b in blocks if not b.is_protected]
     return blocks
+
+
+def _verify_docx_formatting(
+    revised_bytes: bytes,
+    operations: list[EditOperation],
+    outcomes: list[OperationOutcome],
+) -> list[str]:
+    """Independently verify requested DOCX formatting after reopening the output."""
+    errors: list[str] = []
+    outcome_map = {item.operation_id: item for item in outcomes}
+    try:
+        doc = Document(io.BytesIO(revised_bytes))
+    except Exception as exc:
+        return [f"Formatting verification could not reopen DOCX: {type(exc).__name__}."]
+
+    alignment_map = {
+        "left": WD_ALIGN_PARAGRAPH.LEFT,
+        "center": WD_ALIGN_PARAGRAPH.CENTER,
+        "right": WD_ALIGN_PARAGRAPH.RIGHT,
+        "justify": WD_ALIGN_PARAGRAPH.JUSTIFY,
+    }
+    for operation in operations:
+        outcome = outcome_map.get(operation.operation_id)
+        if not outcome or outcome.status != "applied":
+            continue
+        if operation.operation_type == "set_page_margins" and operation.page_margins:
+            margins = operation.page_margins
+            for section_index, section in enumerate(doc.sections):
+                for field, expected in (
+                    ("top_margin", margins.top_in),
+                    ("bottom_margin", margins.bottom_in),
+                    ("left_margin", margins.left_in),
+                    ("right_margin", margins.right_in),
+                ):
+                    if expected is None:
+                        continue
+                    actual = getattr(section, field)
+                    if actual is None or abs(actual.inches - expected) > 0.02:
+                        errors.append(
+                            f"Formatting verification failed for {field} in section "
+                            f"{section_index + 1}."
+                        )
+            continue
+
+        if operation.operation_type not in {
+            "format_heading", "format_text", "format_paragraph"
+        } or not operation.formatting:
+            continue
+
+        effective = operation
+        if operation.operation_type == "format_heading" and not operation.target_block_id:
+            effective = operation.model_copy(update={"target_scope": "headings"})
+        targets = iter_target_paragraphs(doc, effective)
+        if not targets and operation.old_text:
+            fallback = operation.model_copy(update={"target_scope": "body"})
+            targets = [
+                paragraph for paragraph in iter_target_paragraphs(doc, fallback)
+                if operation.old_text in paragraph.text
+            ]
+        elif operation.old_text:
+            targets = [p for p in targets if operation.old_text in p.text]
+
+        if not targets:
+            errors.append(
+                f"Formatting verification failed: target for '{operation.operation_id}' "
+                "was not found."
+            )
+            continue
+
+        formatting = operation.formatting
+        for paragraph in targets:
+            checks = (
+                (formatting.bold, lambda run: run.bold, "bold"),
+                (formatting.italic, lambda run: run.italic, "italic"),
+                (formatting.underline, lambda run: run.underline, "underline"),
+            )
+            for expected, getter, label in checks:
+                if expected is not None and any(
+                    getter(run) is not expected for run in paragraph.runs
+                ):
+                    errors.append(
+                        f"Formatting verification failed for {label} in "
+                        f"'{operation.operation_id}'."
+                    )
+            if formatting.font_name is not None and any(
+                run.font.name != formatting.font_name for run in paragraph.runs
+            ):
+                errors.append(
+                    f"Formatting verification failed for font name in '{operation.operation_id}'."
+                )
+            if formatting.font_size_pt is not None and any(
+                run.font.size is None
+                or abs(run.font.size.pt - formatting.font_size_pt) > 0.2
+                for run in paragraph.runs
+            ):
+                errors.append(
+                    f"Formatting verification failed for font size in '{operation.operation_id}'."
+                )
+            if formatting.alignment is not None and paragraph.alignment != alignment_map[
+                formatting.alignment
+            ]:
+                errors.append(
+                    f"Formatting verification failed for alignment in '{operation.operation_id}'."
+                )
+            for field, expected in (
+                ("space_before", formatting.space_before_pt),
+                ("space_after", formatting.space_after_pt),
+            ):
+                if expected is not None:
+                    actual = getattr(paragraph.paragraph_format, field)
+                    if actual is None or abs(actual.pt - expected) > 0.2:
+                        errors.append(
+                            f"Formatting verification failed for {field} "
+                            f"in '{operation.operation_id}'."
+                        )
+            if formatting.line_spacing is not None:
+                actual_spacing = paragraph.paragraph_format.line_spacing
+                if not isinstance(actual_spacing, (int, float)) or abs(
+                    actual_spacing - formatting.line_spacing
+                ) > 0.02:
+                    errors.append(
+                        f"Formatting verification failed for line spacing "
+                        f"in '{operation.operation_id}'."
+                    )
+            if formatting.heading_level is not None:
+                expected_style = f"Heading {formatting.heading_level}"
+                if paragraph.style.name != expected_style:
+                    errors.append(
+                        f"Formatting verification failed for heading level "
+                        f"in '{operation.operation_id}'."
+                    )
+    return errors
 
 
 class DocumentQAAgent:
@@ -205,6 +341,11 @@ class DocumentQAAgent:
                         f"Verification failed: original text for '{op.operation_id}' "
                         "was not removed from the intended target."
                     )
+
+        if fmt == "docx" and file_readable:
+            errors.extend(
+                _verify_docx_formatting(revised_bytes, approved_operations, outcomes)
+            )
 
         # Unintended deletion heuristic
         if (
