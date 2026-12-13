@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from collections import Counter
 
 from app.agents.reader import DocumentReaderAgent
 from app.schemas.document import DocumentAnalysis, DocumentFormat
@@ -55,27 +56,30 @@ class DocumentQAAgent:
             rev_analysis = orig_analysis
 
         # Verify protected code/output blocks remained unchanged unless explicitly targeted
-        targeted_block_ids = {
-            op.target_block_id for op in approved_operations if op.target_block_id
+        explicitly_unprotected_ids = {
+            op.target_block_id for op in approved_operations
+            if op.target_block_id and not op.protect_code_and_outputs
         }
-        explicit_unprotect = any(not op.protect_code_and_outputs for op in approved_operations)
         orig_protected = {
-            b.block_id: b.text
-            for b in orig_analysis.blocks
-            if b.is_protected and b.block_id not in targeted_block_ids
+            b.block_id: b.text for b in orig_analysis.blocks
+            if b.is_protected and b.block_id not in explicitly_unprotected_ids
         }
         rev_by_id = {b.block_id: b.text for b in rev_analysis.blocks}
-
         protected_intact = True
-        if not explicit_unprotect:
+        if fmt == "pdf":
+            removed_pages = {page for op in approved_operations if op.operation_type == "pdf_remove_pages" for page in (op.page_numbers or [])}
+            expected_texts = Counter(b.text for b in orig_analysis.blocks if b.is_protected and b.page_number not in removed_pages)
+            actual_texts = Counter(b.text for b in rev_analysis.blocks if b.is_protected)
+            if expected_texts != actual_texts:
+                protected_intact = False
+                errors.append("Protected PDF code/output content changed or disappeared unexpectedly.")
+        else:
             for bid, orig_text in orig_protected.items():
                 if rev_by_id.get(bid) != orig_text:
                     protected_intact = False
                     errors.append(f"Protected code/output block '{bid}' changed unexpectedly.")
-            if protected_intact and orig_protected:
-                checks.append(
-                    f"Verified {len(orig_protected)} protected block(s) stayed unchanged."
-                )
+        if protected_intact and orig_protected:
+            checks.append(f"Verified {len(orig_protected)} protected block(s) stayed unchanged.")
 
         # Verify applied new_text actually appears in reopened output
         rev_full_text = "\n".join(b.text for b in rev_analysis.blocks)
@@ -115,7 +119,9 @@ class DocumentQAAgent:
         elif orig_sha != rev_sha:
             checks.append("Created new revision with distinct SHA-256 hash; original untouched.")
 
-        passed = file_readable and protected_intact and len(errors) == 0 and failed_count == 0
+        if approved_operations and applied_count == 0:
+            errors.append("No approved operation was successfully applied; refusing to create an empty revision.")
+        passed = file_readable and protected_intact and len(errors) == 0 and failed_count == 0 and applied_count > 0
 
         report = QAReport(
             passed=passed,
