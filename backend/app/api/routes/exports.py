@@ -43,7 +43,13 @@ async def convert_document_endpoint(
     source_fmt = detect_expected_format(safe_name, file.content_type)
     content = await read_bounded_upload(file, settings.max_upload_bytes)
     validate_file_signature_and_structure(content, source_fmt)
-    DocumentReaderAgent().analyze_bytes(content, safe_name, source_fmt, settings.max_document_pages)
+    await anyio.to_thread.run_sync(
+        DocumentReaderAgent().analyze_bytes,
+        content,
+        safe_name,
+        source_fmt,
+        settings.max_document_pages,
+    )
 
     agent = ExportAgent()
     out_bytes, export_meta = await anyio.to_thread.run_sync(
