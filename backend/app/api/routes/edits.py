@@ -195,9 +195,18 @@ async def apply_approved_edits(
 
     actual_sha256 = hashlib.sha256(content).hexdigest()
     if plan.document_format != fmt:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="The edit plan format does not match the uploaded document.")
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="The edit plan format does not match the uploaded document.",
+        )
     if not plan.source_sha256 or plan.source_sha256 != actual_sha256:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This edit plan belongs to a different document revision. Generate a fresh plan before applying edits.")
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "This edit plan belongs to a different document revision. "
+                "Generate a fresh plan before applying edits."
+            ),
+        )
 
     runner = _execute_docx_sync if fmt == "docx" else _execute_pdf_sync
     return await anyio.to_thread.run_sync(
