@@ -194,7 +194,9 @@ def iter_target_paragraphs(doc: DocxDocument, op: EditOperation) -> list[Paragra
                     table = doc.tables[t_i]
                     if 0 <= r_i < len(table.rows) and 0 <= c_i < len(table.rows[r_i].cells):
                         paras = list(table.rows[r_i].cells[c_i].paragraphs)
-                        if op.protect_code_and_outputs and any(is_paragraph_protected(p) for p in paras):
+                        if op.protect_code_and_outputs and any(
+                            is_paragraph_protected(p) for p in paras
+                        ):
                             return []
                         return paras
         elif op.target_block_id.startswith("doc-s"):
@@ -243,13 +245,17 @@ def iter_target_paragraphs(doc: DocxDocument, op: EditOperation) -> list[Paragra
     if scope in {"all", "headers"}:
         for section in doc.sections:
             for para in section.header.paragraphs:
-                if para.text.strip() and not (op.protect_code_and_outputs and is_paragraph_protected(para)):
+                if para.text.strip() and not (
+                    op.protect_code_and_outputs and is_paragraph_protected(para)
+                ):
                     targets.append(para)
 
     if scope in {"all", "footers"}:
         for section in doc.sections:
             for para in section.footer.paragraphs:
-                if para.text.strip() and not (op.protect_code_and_outputs and is_paragraph_protected(para)):
+                if para.text.strip() and not (
+                    op.protect_code_and_outputs and is_paragraph_protected(para)
+                ):
                     targets.append(para)
 
     return targets
