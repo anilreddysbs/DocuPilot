@@ -52,26 +52,28 @@ def apply_pdf_operations(
         total_chars = sum(
             len(pdf.load_page(i).get_text("text").strip()) for i in range(pdf.page_count)
         )
-        if total_chars < 15:
-            for op in operations:
-                outcomes.append(
-                    OperationOutcome(
-                        operation_id=op.operation_id,
-                        operation_type=op.operation_type,
-                        status="failed",
-                        message="Scanned/image-only PDF has no selectable text; OCR is required.",
-                    )
-                )
-            return pdf_bytes, outcomes
-
-        # Resolve all text edits against the original page numbering and block IDs
+        # Resolve all text edits against the original page numbering and block IDs.
+        # Page removal/reordering remains safe and supported for scanned PDFs.
         # before any remove/reorder operation changes the page sequence.
         ordered_operations = [
             op for op in operations if op.operation_type == "replace_text"
         ] + [op for op in operations if op.operation_type != "replace_text"]
         for op in ordered_operations:
             if op.operation_type == "replace_text":
-                outcomes.append(_apply_pdf_replace(pdf, op))
+                if total_chars < 15:
+                    outcomes.append(
+                        OperationOutcome(
+                            operation_id=op.operation_id,
+                            operation_type=op.operation_type,
+                            status="failed",
+                            message=(
+                                "Scanned/image-only PDF has no selectable text; "
+                                "OCR is required for text replacement."
+                            ),
+                        )
+                    )
+                else:
+                    outcomes.append(_apply_pdf_replace(pdf, op))
             elif op.operation_type == "pdf_remove_pages":
                 outcomes.append(_apply_pdf_remove_pages(pdf, op))
             elif op.operation_type == "pdf_reorder_pages":
