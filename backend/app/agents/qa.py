@@ -84,7 +84,9 @@ class DocumentQAAgent:
             )
             if expected_texts != actual_texts:
                 protected_intact = False
-                errors.append("Protected PDF code/output content changed or disappeared unexpectedly.")
+                errors.append(
+                    "Protected PDF code/output content changed or disappeared unexpectedly."
+                )
         else:
             for bid, orig_text in orig_protected.items():
                 if rev_by_id.get(bid) != orig_text:
@@ -135,7 +137,8 @@ class DocumentQAAgent:
 
         if approved_operations and applied_count == 0:
             errors.append(
-                "No approved operation was successfully applied; refusing to create an empty revision."
+                "No approved operation was successfully applied; "
+                "refusing to create an empty revision."
             )
         passed = (
             file_readable
