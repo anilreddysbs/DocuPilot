@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import io
 import os
 import subprocess
@@ -104,13 +105,11 @@ def convert_docx_to_pdf_bytes(docx_bytes: bytes, settings: Settings) -> tuple[by
 
 def convert_pdf_to_docx_bytes(pdf_bytes: bytes, settings: Settings) -> tuple[bytes, list[str]]:
     """Convert searchable PDF bytes to DOCX bytes using pdf2docx in an isolated workspace."""
-    try:
-        from pdf2docx import Converter
-    except ImportError as exc:
+    if importlib.util.find_spec("pdf2docx") is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="PDF-to-DOCX conversion library (pdf2docx) is not installed.",
-        ) from exc
+        )
 
     sem = _get_semaphore(settings.max_concurrent_conversions)
     acquired = sem.acquire(timeout=settings.conversion_timeout_seconds)
@@ -128,13 +127,31 @@ def convert_pdf_to_docx_bytes(pdf_bytes: bytes, settings: Settings) -> tuple[byt
 
             # Run conversion in a child process: timing out a thread would leave
             # the converter running and consuming the worker.
-            script = "from pdf2docx import Converter; import sys; c=Converter(sys.argv[1]); c.convert(sys.argv[2]); c.close()"
+            script = (
+                "from pdf2docx import Converter; import sys; "
+                "c=Converter(sys.argv[1]); c.convert(sys.argv[2]); c.close()"
+            )
             try:
-                proc = subprocess.run([sys.executable, "-c", script, str(pdf_path), str(docx_path)], capture_output=True, text=True, timeout=settings.conversion_timeout_seconds, check=False)
+                proc = subprocess.run(
+                    [sys.executable, "-c", script, str(pdf_path), str(docx_path)],
+                    capture_output=True,
+                    text=True,
+                    timeout=settings.conversion_timeout_seconds,
+                    check=False,
+                )
             except subprocess.TimeoutExpired as exc:
-                raise HTTPException(status_code=status.HTTP_504_GATEWAY_TIMEOUT, detail="PDF-to-DOCX conversion timed out.") from exc
+                raise HTTPException(
+                    status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+                    detail="PDF-to-DOCX conversion timed out.",
+                ) from exc
             if proc.returncode != 0:
-                raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="PDF-to-DOCX conversion failed. Verify that the PDF is readable and try again.")
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail=(
+                        "PDF-to-DOCX conversion failed. Verify that the PDF is readable "
+                        "and try again."
+                    ),
+                )
 
             if not docx_path.is_file():
                 raise HTTPException(
@@ -144,7 +161,10 @@ def convert_pdf_to_docx_bytes(pdf_bytes: bytes, settings: Settings) -> tuple[byt
 
             out_bytes = docx_path.read_bytes()
             if len(out_bytes) > settings.max_upload_bytes:
-                raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail="Converted DOCX exceeds the configured file-size limit.")
+                raise HTTPException(
+                    status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                    detail="Converted DOCX exceeds the configured file-size limit.",
+                )
             # Verify generated DOCX opens cleanly
             Document(io.BytesIO(out_bytes))
 
