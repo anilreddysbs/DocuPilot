@@ -103,7 +103,7 @@ export function AppContent() {
       if (event.key === LOCAL_LOGOUT_KEY && event.newValue === "1") {
         authRequestIdRef.current += 1;
         setSession({ authenticated: false, expires_at: null, environment: "production" });
-        setAuthSubmitting(false);
+        setAuthSubmitting(window.localStorage.getItem(LOCAL_AUTH_PENDING_KEY) === "logout");
       }
       if (event.key === LOCAL_LOGOUT_KEY && event.newValue === null) {
         const requestId = ++authRequestIdRef.current;
@@ -188,6 +188,7 @@ export function AppContent() {
   };
 
   const handleLogout = async () => {
+    if (window.localStorage.getItem(LOCAL_AUTH_PENDING_KEY) === "logout") return;
     const requestId = ++authRequestIdRef.current;
     window.localStorage.setItem(LOCAL_AUTH_PENDING_KEY, "logout");
     setAuthSubmitting(true);
