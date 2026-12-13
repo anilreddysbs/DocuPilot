@@ -181,7 +181,10 @@ def iter_target_paragraphs(doc: DocxDocument, op: EditOperation) -> list[Paragra
         if op.target_block_id.startswith("doc-p-"):
             idx = int(op.target_block_id.removeprefix("doc-p-"))
             if 0 <= idx < len(doc.paragraphs):
-                return [doc.paragraphs[idx]]
+                para = doc.paragraphs[idx]
+                if op.protect_code_and_outputs and is_paragraph_protected(para):
+                    return []
+                return [para]
         elif op.target_block_id.startswith("doc-t-"):
             parts = op.target_block_id.split("-")
             # doc-t-{t}-r-{r}-c-{c}
@@ -190,7 +193,10 @@ def iter_target_paragraphs(doc: DocxDocument, op: EditOperation) -> list[Paragra
                 if 0 <= t_i < len(doc.tables):
                     table = doc.tables[t_i]
                     if 0 <= r_i < len(table.rows) and 0 <= c_i < len(table.rows[r_i].cells):
-                        return list(table.rows[r_i].cells[c_i].paragraphs)
+                        paras = list(table.rows[r_i].cells[c_i].paragraphs)
+                        if op.protect_code_and_outputs and any(is_paragraph_protected(p) for p in paras):
+                            return []
+                        return paras
         elif op.target_block_id.startswith("doc-s"):
             # doc-s{s}-h-p{p} or doc-s{s}-f-p{p}
             parts = op.target_block_id.split("-")
@@ -205,7 +211,10 @@ def iter_target_paragraphs(doc: DocxDocument, op: EditOperation) -> list[Paragra
                         else doc.sections[s_i].footer
                     )
                     if 0 <= p_i < len(container.paragraphs):
-                        return [container.paragraphs[p_i]]
+                        para = container.paragraphs[p_i]
+                        if op.protect_code_and_outputs and is_paragraph_protected(para):
+                            return []
+                        return [para]
         return []
 
     if scope in {"all", "body", "headings"}:
@@ -234,13 +243,13 @@ def iter_target_paragraphs(doc: DocxDocument, op: EditOperation) -> list[Paragra
     if scope in {"all", "headers"}:
         for section in doc.sections:
             for para in section.header.paragraphs:
-                if para.text.strip():
+                if para.text.strip() and not (op.protect_code_and_outputs and is_paragraph_protected(para)):
                     targets.append(para)
 
     if scope in {"all", "footers"}:
         for section in doc.sections:
             for para in section.footer.paragraphs:
-                if para.text.strip():
+                if para.text.strip() and not (op.protect_code_and_outputs and is_paragraph_protected(para)):
                     targets.append(para)
 
     return targets
