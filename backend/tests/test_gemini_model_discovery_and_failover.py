@@ -592,4 +592,4 @@ def test_provider_error_logs_never_include_echoed_document_content(caplog):
 
     assert secret_document_text not in caplog.text
     assert "provider_error_type=FakeApiError" in caplog.text
-\n
+
