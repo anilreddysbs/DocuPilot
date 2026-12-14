@@ -116,5 +116,5 @@ Scope:
 - Local Docker test and Render Free deployment + live mobile/API smoke test.
 
 Acceptance:
-- [x] Render Free no-card/no-billing documentation verified; multi-stage `Dockerfile`, `render.yaml`, and single-origin production serving configured & tested (`25 passed` pytest, `4 passed` Vitest).
-- [ ] Local Docker build (Docker CLI not installed locally) and live Render Free provisioning (requires interactive Render account login & user secrets `APP_ACCESS_PASSWORD` + `GEMINI_API_KEY`).
+- [x] Render Free deployment documentation checked; multi-stage `Dockerfile`, `render.yaml`, single-origin serving, resource limits and secure-cookie configuration committed. Phase 8 test results are recorded above.
+- [ ] Local Docker image build and live Render Free provisioning/smoke test (requires Render account access plus `APP_ACCESS_PASSWORD` and `GEMINI_API_KEY`).
