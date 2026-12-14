@@ -4,7 +4,7 @@
 
 DocuPilot is a mobile-first web application. A user uploads a document, describes the requested changes in natural language, reviews a structured edit plan, approves the changes, previews the resulting document, and downloads the revised file.
 
-> Current repository status: **MVP Implemented (Phases 0–9 ready for Render Free deployment).** The backend FastAPI agents/services, React PWA frontend, automated test suite, CI workflow, Dockerfile, and `render.yaml` Blueprint are implemented. Live Render deployment requires connecting your GitHub repo and setting `APP_ACCESS_PASSWORD` + `GEMINI_API_KEY` in Render.
+> Current repository status: **MVP implementation in place; deployment is not yet live.** The FastAPI backend, React PWA frontend, automated test suite, CI workflow, Dockerfile, and Render Blueprint are committed. The Phase 8 checks are documented as passing; the local Docker image build and live Render provisioning/smoke test remain outstanding.
 
 ## Product principles
 
@@ -122,6 +122,8 @@ This is initially a single-user/private MVP, not a public multi-tenant service. 
 - [x] Phase 9: Render Free deployment configuration (`Dockerfile`, `render.yaml`)
 
 ## Deploying on Render Free
+
+> **Deployment status:** This repository contains the Render Blueprint, but no public DocuPilot deployment is currently claimed. Complete the local Docker build and the live smoke test after provisioning before sharing a production demo URL.
 
 1. Sign in to [Render](https://dashboard.render.com) (no credit card required for Free Web Services).
 2. Choose **New + -> Blueprint** (or **New Web Service**) and connect `https://github.com/anilreddysbs/DocuPilot`.
